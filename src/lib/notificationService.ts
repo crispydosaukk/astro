@@ -147,6 +147,46 @@ function isLikelyFcmToken(token?: string): boolean {
   return trimmed.length >= 80;
 }
 
+export async function exchangeApnsTokenForFcm(apnsToken: string): Promise<string | null> {
+  if (!apnsToken || !/^[0-9a-fA-F]{64}$/.test(apnsToken.trim())) return null;
+  try {
+    const { getApps } = await import('firebase-admin/app');
+    const apps = getApps();
+    if (!apps || apps.length === 0) return null;
+    const app = apps[0];
+    const credential = app.options.credential as any;
+    if (!credential || typeof credential.getAccessToken !== 'function') return null;
+    const tokenObj = await credential.getAccessToken();
+    if (!tokenObj?.access_token) return null;
+
+    for (const sandbox of [false, true]) {
+      const resp = await fetch('https://iid.googleapis.com/iid/v1:batchImport', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenObj.access_token}`,
+          access_token_auth: 'true',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          application: 'com.astroparihar.astroapp',
+          sandbox,
+          apns_tokens: [apnsToken.trim()],
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as any;
+        const res = data?.results?.[0];
+        if (res?.status === 'OK' && typeof res?.registration_token === 'string') {
+          return res.registration_token;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[notifications] failed to exchange APNs token for FCM:', err);
+  }
+  return null;
+}
+
 function sanitizeDocId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
 }
@@ -231,7 +271,21 @@ export async function registerDevicePushToken(input: {
   platform: 'ios' | 'android' | 'web';
   deviceName?: string;
 }): Promise<PushTokenRecord> {
-  const tokenSeed = input.expoPushToken || input.nativeToken || input.uid || `anon_${Date.now()}`;
+  let finalNativeToken = input.nativeToken || '';
+
+  // If iOS registered with Apple's 64-char APNs device token, automatically exchange it for an FCM registration token
+  if (input.platform === 'ios' && /^[0-9a-fA-F]{64}$/.test(finalNativeToken.trim())) {
+    try {
+      const convertedFcm = await exchangeApnsTokenForFcm(finalNativeToken);
+      if (convertedFcm) {
+        finalNativeToken = convertedFcm;
+      }
+    } catch (err) {
+      console.warn('[notifications] APNs to FCM exchange error in registerDevicePushToken:', err);
+    }
+  }
+
+  const tokenSeed = input.expoPushToken || finalNativeToken || input.uid || `anon_${Date.now()}`;
   const docId = sanitizeDocId(input.uid ? `${input.uid}_${input.platform}` : tokenSeed);
   const nowIso = new Date().toISOString();
 
@@ -241,7 +295,7 @@ export async function registerDevicePushToken(input: {
     phone: input.phone || '',
     name: input.name || '',
     expoPushToken: input.expoPushToken || '',
-    nativeToken: input.nativeToken || '',
+    nativeToken: finalNativeToken,
     platform: input.platform || 'ios',
     deviceName: input.deviceName || '',
     active: true,
@@ -820,28 +874,40 @@ export async function sendDynamicNotification(
   };
 
   // Tokens from app_push_tokens collection
-  tokenDocs.forEach((t) => {
-    if (t.active === false) return;
-    if (!shouldDeliverToUid(t.uid, t.phone)) return;
+  for (const t of tokenDocs) {
+    if (t.active === false) continue;
+    if (!shouldDeliverToUid(t.uid, t.phone)) continue;
 
     if (isExpoToken(t.expoPushToken)) {
       expoTokens.add(t.expoPushToken);
     } else if (isLikelyFcmToken(t.nativeToken) && (t.platform === 'android' || t.platform === 'ios')) {
       fcmTokens.add(t.nativeToken);
+    } else if (t.platform === 'ios' && /^[0-9a-fA-F]{64}$/.test((t.nativeToken || '').trim())) {
+      const converted = await exchangeApnsTokenForFcm(t.nativeToken);
+      if (converted) {
+        fcmTokens.add(converted);
+        writeDoc(PUSH_TOKENS_COLLECTION, t.id, { nativeToken: converted }, true).catch(() => {});
+      }
     }
-  });
+  }
 
   // Fallback: tokens stored directly on user docs
-  userDocs.forEach((u) => {
+  for (const u of userDocs) {
     const uid = String(u.id || u.uid || '');
-    if (!shouldDeliverToUid(uid, u.phone)) return;
+    if (!shouldDeliverToUid(uid, u.phone)) continue;
 
     if (isExpoToken(u.expoPushToken)) {
       expoTokens.add(u.expoPushToken);
     } else if (isLikelyFcmToken(u.fcmToken) && (u.pushPlatform === 'android' || u.pushPlatform === 'ios')) {
       fcmTokens.add(u.fcmToken);
+    } else if (u.pushPlatform === 'ios' && /^[0-9a-fA-F]{64}$/.test((u.fcmToken || '').trim())) {
+      const converted = await exchangeApnsTokenForFcm(u.fcmToken);
+      if (converted) {
+        fcmTokens.add(converted);
+        writeDoc(USERS_COLLECTION, uid, { fcmToken: converted }, true).catch(() => {});
+      }
     }
-  });
+  }
 
   const expoList = Array.from(expoTokens);
   const fcmList = Array.from(fcmTokens);
