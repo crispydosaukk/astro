@@ -102,7 +102,13 @@ export default function AdminSettings() {
     if (!settings) return;
     setSaving(true);
     try {
-      await updateSettings(settings);
+      const cleanedSettings = {
+        ...settings,
+        razorpayKeyId: (settings.razorpayKeyId || '').trim(),
+        razorpayKeySecret: (settings.razorpayKeySecret || '').trim(),
+      };
+      await updateSettings(cleanedSettings);
+      setSettings(cleanedSettings);
       toast.success('Dynamic pricing & platform settings saved successfully!');
     } catch (error) {
       toast.error('Failed to update settings. Please check console.');
@@ -910,16 +916,29 @@ export default function AdminSettings() {
         <form onSubmit={handleSave} className="space-y-6">
           {/* Razorpay Payment Integration Keys */}
           <div className="bg-card border border-border rounded-2xl p-6 lg:p-8 space-y-6">
-            <div className="flex items-center gap-3 pb-4 border-b border-border">
-              <div className="p-2 bg-accent/10 rounded-lg">
-                <Key size={20} className="text-accent" />
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-border">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-accent/10 rounded-lg">
+                  <Key size={20} className="text-accent" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-foreground">Razorpay Payment Integration Keys</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Overrides server env variables and applies immediately across website & mobile app.
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-lg font-bold text-foreground">Razorpay Payment Integration Keys</h3>
-                <p className="text-xs text-muted-foreground">
-                  Dynamic Razorpay credentials for wallet recharges & service purchases.
-                </p>
-              </div>
+              {settings.razorpayKeyId?.trim() && (
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
+                    settings.razorpayKeyId.trim().startsWith('rzp_live_')
+                      ? 'bg-emerald-500/15 text-emerald-600 border border-emerald-500/30'
+                      : 'bg-amber-500/15 text-amber-600 border border-amber-500/30'
+                  }`}
+                >
+                  {settings.razorpayKeyId.trim().startsWith('rzp_live_') ? 'Live Mode' : 'Test Mode'}
+                </span>
+              )}
             </div>
 
             <div className="space-y-6">

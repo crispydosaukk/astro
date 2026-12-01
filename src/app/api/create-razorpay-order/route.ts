@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import Razorpay from 'razorpay';
-import { getSettings } from '@/lib/settings';
+import { getDynamicRazorpayCredentials } from '@/lib/razorpayConfig';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
@@ -11,18 +13,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Valid amount is required' }, { status: 400 });
     }
 
-    // Fetch dynamic Razorpay API credentials from Platform Settings or env variables
-    const dbSettings = await getSettings();
-    const key_id = (
-      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-      dbSettings?.razorpayKeyId ||
-      ''
-    ).trim();
-    const key_secret = (
-      process.env.RAZORPAY_KEY_SECRET ||
-      dbSettings?.razorpayKeySecret ||
-      ''
-    ).trim();
+    // Admin Dashboard keys override env variables so Test/Live swaps take effect immediately
+    const { keyId: key_id, keySecret: key_secret, mode } = await getDynamicRazorpayCredentials();
 
     if (
       !key_id ||
@@ -64,6 +56,7 @@ export async function POST(req: Request) {
       currency: order.currency,
       keyId: key_id,
       key: key_id,
+      mode,
     });
   } catch (error: any) {
     console.error('Error creating Razorpay order:', error);

@@ -75,8 +75,8 @@ export const DEFAULT_AI_SESSION_PACKAGES: AISessionPackage[] = [
 ];
 
 const defaultSettings: GlobalSettings = {
-  razorpayKeyId: 'rzp_test_TRAxs3TPMmg5AY',
-  razorpayKeySecret: 'JADF4vK8qAQAvTMokzVXbYxr',
+  razorpayKeyId: '',
+  razorpayKeySecret: '',
   stripeSecretKey: '',
   stripePublishableKey: '',
   zegoAppId: '1951519898',

@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { getSettings } from '@/lib/settings';
+import { getDynamicRazorpayCredentials } from '@/lib/razorpayConfig';
 import { db } from '@/lib/firebase/config';
 import { doc, getDoc, setDoc, addDoc, collection, serverTimestamp } from 'firebase/firestore';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
@@ -24,13 +26,8 @@ export async function POST(req: Request) {
       );
     }
 
-    // Fetch Razorpay Secret Key dynamically from Platform Settings
-    const dbSettings = await getSettings();
-    const key_secret = (
-      process.env.RAZORPAY_KEY_SECRET ||
-      dbSettings?.razorpayKeySecret ||
-      ''
-    ).trim();
+    // Admin Dashboard secret overrides env variable so Test/Live swaps take effect immediately
+    const { keySecret: key_secret } = await getDynamicRazorpayCredentials();
 
     if (!key_secret) {
       return NextResponse.json(

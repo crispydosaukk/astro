@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { getSettings } from '@/lib/settings';
+import { getDynamicRazorpayCredentials } from '@/lib/razorpayConfig';
+
+export const dynamic = 'force-dynamic';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -25,12 +27,7 @@ export async function GET(req: NextRequest) {
     const url = new URL(req.url);
     const userId = url.searchParams.get('userId') || 'mobile_user';
 
-    const settings = await getSettings();
-    const razorpayKeyId = (
-      process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ||
-      settings?.razorpayKeyId ||
-      'rzp_test_placeholder'
-    ).trim();
+    const { keyId: razorpayKeyId, mode } = await getDynamicRazorpayCredentials();
 
     return NextResponse.json({
       success: true,
@@ -38,8 +35,9 @@ export async function GET(req: NextRequest) {
       currency: 'INR',
       currencySymbol: '₹',
       razorpayKeyId,
+      razorpayMode: mode,
       transactions: mobileTransactions,
-    }, { headers: corsHeaders });
+    }, { headers: { ...corsHeaders, 'Cache-Control': 'no-store' } });
   } catch (error: any) {
     return NextResponse.json({
       success: false,
