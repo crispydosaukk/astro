@@ -4,13 +4,10 @@ import { adminDb } from './firebase/admin';
  * ─────────────────────────────────────────────────────────
  *  AstroParihar – Dynamic API Key Resolution
  *
- *  Priority order for ALL keys:
+ *  Priority order for keys:
  *    1. process.env  (server env var)
  *    2. Firestore  /settings/general  (set via Admin Dashboard)
  *    3. Returns ''  (empty — no hardcoded fallbacks)
- *
- *  OpenAI is used as the FALLBACK when Vedika AI is
- *  unavailable (server down, usage limit, timeout, etc.)
  * ─────────────────────────────────────────────────────────
  */
 
@@ -19,31 +16,7 @@ export function cleanApiKey(key?: string | null): string {
   return key.trim().replace(/^["']|["']$/g, '').trim();
 }
 
-// ── Vedika AI ────────────────────────────────────────────
-
-/**
- * Server-side: Resolves active Vedika API key.
- * env VEDIKA_API_KEY → Firestore settings.vedikaApiKey → ''
- */
-export async function getServerVedikaApiKey(): Promise<string> {
-  const envKey = cleanApiKey(process.env.VEDIKA_API_KEY);
-  if (envKey && envKey.length >= 15) return envKey;
-
-  try {
-    const snap = await adminDb.collection('settings').doc('general').get();
-    if (snap.exists) {
-      const data = snap.data();
-      const dbKey = cleanApiKey(data?.vedikaApiKey);
-      if (dbKey && dbKey.length >= 15) return dbKey;
-    }
-  } catch {
-    // non-blocking
-  }
-
-  return '';
-}
-
-// ── OpenAI (secondary / fallback) ───────────────────────
+// ── OpenAI ──────────────────────────────────────────────
 
 /**
  * Server-side: Resolves active OpenAI API key.
@@ -68,16 +41,6 @@ export async function getServerOpenAIApiKey(): Promise<string> {
 }
 
 // ── Client-side helpers (no secrets) ─────────────────────
-
-/**
- * Client-side: Returns Vedika key from public env only.
- * Never returns a hardcoded secret.
- */
-export function getVedikaApiKey(): string {
-  return cleanApiKey(
-    process.env.VEDIKA_API_KEY || process.env.NEXT_PUBLIC_VEDIKA_API_KEY
-  );
-}
 
 /**
  * Client-side: Returns OpenAI key from public env only.

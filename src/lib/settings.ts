@@ -18,7 +18,6 @@ export interface GlobalSettings {
   stripePublishableKey?: string;
   zegoAppId?: string;
   zegoServerSecret?: string;
-  vedikaApiKey?: string;
   openaiApiKey?: string;
 
   // Fully Dynamic Pricing Configuration
@@ -81,7 +80,6 @@ const defaultSettings: GlobalSettings = {
   stripePublishableKey: '',
   zegoAppId: '1951519898',
   zegoServerSecret: 'd68c140051b7d8f2404c2b2b9b586886',
-  vedikaApiKey: '',
   openaiApiKey: '',
 
   // Pricing defaults

@@ -5,7 +5,6 @@ import { DEFAULT_AI_ASTROLOGERS, AIAstrologer } from '@/lib/aiAstrologerData';
 import { ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES, resolveVedicRemedies } from '@/lib/vedicRemediesEngine';
 import { calculateBirthChartData, formatChartSummaryForAI } from '@/lib/vedicAstrologyEngine';
 import { fetchWithOpenAIFallback, getServerOpenAIApiKey } from '@/lib/aiConfig';
-import { queryVedikaAI, formatToVedikaDateTime } from '@/lib/vedikaClient';
 import {
   normalizeVoiceGenderAndId,
   synthesizeSmoothAstrologerSpeech,
@@ -343,36 +342,6 @@ function extractPrescribedRemedy(userText: string, replyText: string, astroConte
   }
 
   return undefined;
-}
-
-// Convert raw Vedika AI output into clean, natural spoken voice text
-function formatVedikaForVoice(rawAnswer: string, language: string, astrologerName: string): string {
-  if (!rawAnswer || typeof rawAnswer !== 'string') return '';
-
-  let cleaned = rawAnswer
-    // Remove markdown
-    .replace(/[*#_~`^<>{}[\]\\]+/g, '')
-    // Remove JSON artifacts
-    .replace(/\{"answer":\s*"?/g, '')
-    .replace(/"\}$/g, '')
-    // Remove English transliteration artifacts in parentheses (e.g. "(Kumbham)(8H)", "(H8)")
-    .replace(/\([A-Za-z0-9\s#]+\)/g, '')
-    // Remove stray Korean or non-Indian Asian glyphs if any
-    .replace(/[\uAC00-\uD7AF\u4E00-\u9FFF]+/g, '')
-    // Remove Vedika signature so voice persona stays consistent with astrologer
-    .replace(/[—–-]\s*Vedika(?:\s*AI)?\.?/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  // Take the first 2-4 complete sentences so speech stays concise and responsive
-  const sentenceRegex = /[^.!?।॥\n]+[.!?।॥\n]*/g;
-  const matches = cleaned.match(sentenceRegex) || [cleaned];
-  const selectedSentences = matches.slice(0, 3).map((s) => s.trim()).filter(Boolean);
-
-  let finalVoiceText = selectedSentences.join(' ');
-  if (!finalVoiceText) finalVoiceText = cleaned.slice(0, 300);
-
-  return finalVoiceText;
 }
 
 // Multi-turn Conversational Fallback (Guarantees zero repeated boilerplate)
@@ -1038,38 +1007,8 @@ export async function POST(req: Request) {
       }
     }
 
-    // 4. Query Vedika AI Ephemeris Intelligence (Primary Vedic Ground Truth)
+    // 4. Try OpenAI for Natural Conversational Styling (if credits and key available)
     let replyText = '';
-    let vedikaTruth = '';
-
-    try {
-      const vDt = birthDetails?.dob
-        ? formatToVedikaDateTime(birthDetails.dob, birthDetails.time || '12:00')
-        : undefined;
-
-      const vRes = await queryVedikaAI({
-        language: sessionLanguage,
-        question: isInitial
-          ? `Greet the devotee warmly and open the consultation about: ${birthDetails.primaryConcern || 'life guidance'}. Their Lagna is ${astroContext.lagna}, Moon Rashi is ${astroContext.moonRashi}, Nakshatra is ${astroContext.nakshatra}. Provide authoritative Vedic Jyotish guidance in ${sessionLanguage}.`
-          : `Devotee ${birthDetails.name || ''} asks: "${userMessage}". (Lagna: ${astroContext.lagna}, Moon: ${astroContext.moonRashi}, Dasha: ${astroContext.currentDasha}). Provide authoritative Vedic Jyotish guidance in ${sessionLanguage}.`,
-        birthDetails: vDt
-          ? {
-              datetime: vDt,
-              latitude: Number(birthDetails.lat) || 28.6139,
-              longitude: Number(birthDetails.lon) || 77.209,
-            }
-          : undefined,
-        conversationContext: conversationHistory && conversationHistory.length > 0 ? conversationHistory.slice(-4) : undefined,
-      });
-
-      if (vRes.success && (vRes.data?.response || vRes.data?.answer)) {
-        vedikaTruth = vRes.data.response || vRes.data.answer || '';
-      }
-    } catch (vErr) {
-      console.warn('[Vedika] AI astrologer voice query notice, continuing with local evidence:', vErr);
-    }
-
-    // 5. Try OpenAI for Natural Conversational Styling (if credits and key available)
     if (openaiApiKey) {
       try {
         const currentYear = new Date().getFullYear();
@@ -1137,13 +1076,6 @@ ${ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES}`;
           });
         }
 
-        if (vedikaTruth) {
-          messagesPayload.push({
-            role: 'system',
-            content: `SUPPLEMENTARY JYOTISH ADVISORY INSIGHT (VEDIKA ENGINE): Ensure alignment with this astronomical ground truth:\n\n"${vedikaTruth}"`,
-          });
-        }
-
         let chatRes = await fetchWithOpenAIFallback(
           'https://api.openai.com/v1/chat/completions',
           {
@@ -1170,12 +1102,7 @@ ${ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES}`;
       }
     }
 
-    // 6. Intelligent Fallback: Use live Vedika AI response if OpenAI was unavailable
-    if (!replyText && vedikaTruth) {
-      replyText = formatVedikaForVoice(vedikaTruth, sessionLanguage, astrologer.name);
-    }
-
-    // 7. Dynamic Native Vedic Engine (if both OpenAI and Vedika network calls were unavailable)
+    // 5. Dynamic Native Vedic Engine (if OpenAI was unavailable)
     let dynamicRemedy: PrescribedRemedyInfo | undefined;
     if (!replyText) {
       const dynamicResult = generateDynamicVedicReply(

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerOpenAIApiKey, getServerVedikaApiKey, fetchWithOpenAIFallback } from '@/lib/aiConfig';
-import { queryVedikaAI, formatToVedikaDateTime } from '@/lib/vedikaClient';
+import { getServerOpenAIApiKey, fetchWithOpenAIFallback } from '@/lib/aiConfig';
 import {
   calculateBirthChartData,
   formatChartSummaryForAI,
@@ -235,41 +234,16 @@ export async function POST(req: NextRequest) {
       });
     } catch {}
 
-    // 4. Try live Vedika AI or OpenAI if keys are present
-    const vedikaKey = await getServerVedikaApiKey();
+    // 4. Try live OpenAI if key is present (with deterministic Vedic engine fallback)
     const openaiKey = await getServerOpenAIApiKey();
 
     let modelUsed = 'AstroParihar Vedic Engine';
     let replyText = '';
 
-    // Check if user explicitly chose or keys allow live AI
-    const useVedika = (modelPreference === 'vedika-ai' || modelPreference === 'auto') && vedikaKey;
-    const useOpenAI = (modelPreference === 'openai-gpt4o' || (!useVedika && openaiKey));
+    // Route all model preferences cleanly through OpenAI when active
+    const useOpenAI = Boolean(openaiKey) && (modelPreference === 'openai-gpt4o' || modelPreference === 'auto' || modelPreference === 'vedika-ai');
 
-    if (useVedika) {
-      try {
-        const vDt = birthInfo?.dob ? formatToVedikaDateTime(birthInfo.dob, birthInfo.tob || '12:00') : undefined;
-        const vedikaRes: any = await queryVedikaAI({
-          question: `You are ${matchedAstrologer.name}, a revered Vedic Astrologer on AstroParihar. Devotee: ${birthInfo.name}, DOB: ${birthInfo.dob}. Lagna: ${chart?.ascendant || 'Aries'}. Moon Sign: ${chart?.moonSign || 'Vedic'}. Question: "${latestUserMessage}". Respond purely in ${language}.
-CRITICAL INSTRUCTION: Provide authoritative astrological insights and remedies (Parihar). NEVER ask questions back to the devotee at the end of your response. DO NOT ask conversational return questions like 'Would you like to know...', 'Can you tell me...', or 'Are you experiencing...'. Always conclude gracefully with complete astrological guidance and auspicious Vedic blessings.`,
-          language,
-          birthDetails: vDt ? {
-            datetime: vDt,
-            latitude: Number(birthInfo?.lat) || 28.6139,
-            longitude: Number(birthInfo?.lon) || 77.209,
-          } : undefined,
-        });
-        if (vedikaRes?.data?.response || vedikaRes?.data?.answer || vedikaRes?.data?.text) {
-          const rawReply = (vedikaRes.data.response || vedikaRes.data.answer || vedikaRes.data.text || '')
-            .replace(/(\r\n|\n)+[—–-]\s*Vedika\s*$/i, '')
-            .trim();
-          replyText = rawReply;
-          modelUsed = 'Vedika AI Engine (Live)';
-        }
-      } catch {}
-    }
-
-    if (!replyText && useOpenAI) {
+    if (useOpenAI) {
       try {
         const sysPrompt = `You are ${matchedAstrologer.name}, an authentic Vedic Astrologer on AstroParihar. Devotee: ${birthInfo.name}. Answer purely in ${language}.
 CRITICAL INSTRUCTION: Provide authoritative astrological insights and remedies (Parihar). NEVER ask questions back to the devotee at the end of your response. DO NOT ask conversational return questions like 'Would you like to know...', 'Are you experiencing...', or any follow-up questions. Always conclude gracefully with complete astrological remedies and Vedic blessings.`;

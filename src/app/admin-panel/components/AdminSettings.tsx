@@ -14,9 +14,6 @@ import {
   Key,
   Eye,
   EyeOff,
-  Wifi,
-  WifiOff,
-  ChevronRight,
   Gift,
   PhoneCall,
   MessageSquare,
@@ -41,29 +38,6 @@ export default function AdminSettings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
-  const [testingVedika, setTestingVedika] = useState(false);
-  const [vedikaStatus, setVedikaStatus] = useState<'idle' | 'ok' | 'fail'>('idle');
-
-  const testVedikaConnection = async () => {
-    setTestingVedika(true);
-    setVedikaStatus('idle');
-    try {
-      const res = await fetch('/api/settings/test-vedika', { method: 'POST' });
-      const json = await res.json();
-      if (json.connected) {
-        setVedikaStatus('ok');
-        toast.success('Vedika AI connected successfully!');
-      } else {
-        setVedikaStatus('fail');
-        toast.error(`Vedika connection failed: ${json.message}`);
-      }
-    } catch {
-      setVedikaStatus('fail');
-      toast.error('Could not reach Vedika API. Check key and try again.');
-    } finally {
-      setTestingVedika(false);
-    }
-  };
 
   useEffect(() => {
     async function fetchSettings() {
@@ -1034,7 +1008,7 @@ export default function AdminSettings() {
             </div>
           </div>
 
-          {/* AI Engine Configuration — Vedika (Primary) + OpenAI (Fallback) */}
+          {/* AI Engine Configuration */}
           <div className="bg-card border border-border rounded-2xl p-6 lg:p-8 space-y-6">
             <div className="flex items-center gap-3 pb-4 border-b border-border">
               <div className="p-2 bg-accent/10 rounded-lg">
@@ -1043,80 +1017,17 @@ export default function AdminSettings() {
               <div>
                 <h3 className="text-lg font-bold text-foreground">AI Astrology Engine Keys</h3>
                 <p className="text-xs text-muted-foreground">
-                  Vedika AI is the <strong>primary</strong> engine. OpenAI is the automatic
-                  <strong> fallback</strong> when Vedika is down or usage limit is reached.
+                  OpenAI powers conversational AI chat, reports, and voice consultations alongside the built-in Vedic Ephemeris Engine.
                 </p>
               </div>
             </div>
 
-            {/* Fallback priority indicator */}
-            <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/40 rounded-xl px-4 py-2.5">
-              <span className="font-semibold text-accent">Primary:</span>
-              <span>Vedika AI (vedika.io)</span>
-              <ChevronRight size={14} className="mx-1 opacity-50" />
-              <span className="font-semibold text-blue-400">Fallback:</span>
-              <span>OpenAI (gpt-4o-mini)</span>
-            </div>
 
-            {/* Vedika API Key */}
+
+            {/* OpenAI API Key */}
             <div className="space-y-3">
               <label className="text-sm font-medium text-foreground flex items-center gap-2">
                 <span className="px-1.5 py-0.5 bg-accent/10 text-accent text-[10px] rounded font-bold">PRIMARY</span>
-                Vedika AI API Key
-              </label>
-              <div className="relative">
-                <input
-                  type={showSecret ? 'text' : 'password'}
-                  value={settings.vedikaApiKey || ''}
-                  onChange={(e) => setSettings({ ...settings, vedikaApiKey: e.target.value })}
-                  placeholder="vk_live_..."
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  data-lpignore="true"
-                  className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all font-mono text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSecret(!showSecret)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  {showSecret ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={testVedikaConnection}
-                  disabled={testingVedika}
-                  className="flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl bg-accent/10 text-accent hover:bg-accent/20 transition-all disabled:opacity-50"
-                >
-                  {testingVedika ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : vedikaStatus === 'ok' ? (
-                    <Wifi size={14} />
-                  ) : vedikaStatus === 'fail' ? (
-                    <WifiOff size={14} />
-                  ) : (
-                    <Wifi size={14} />
-                  )}
-                  {testingVedika ? 'Testing...' : 'Test Connection'}
-                </button>
-                {vedikaStatus === 'ok' && (
-                  <span className="text-xs text-green-500 font-semibold">✓ Connected</span>
-                )}
-                {vedikaStatus === 'fail' && (
-                  <span className="text-xs text-red-400 font-semibold">✗ Failed — OpenAI fallback will be used</span>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Obtain from your <span className="font-mono">vedika.io</span> dashboard. Powers live ephemeris, birth charts, panchang, dasha, doshas, and kundli matching.
-              </p>
-            </div>
-
-            {/* OpenAI API Key */}
-            <div className="space-y-3 pt-4 border-t border-border">
-              <label className="text-sm font-medium text-foreground flex items-center gap-2">
-                <span className="px-1.5 py-0.5 bg-blue-500/10 text-blue-400 text-[10px] rounded font-bold">FALLBACK</span>
                 OpenAI API Key (sk-...)
               </label>
               <div className="relative">
@@ -1139,7 +1050,7 @@ export default function AdminSettings() {
                 </button>
               </div>
               <p className="text-xs text-muted-foreground">
-                Automatically used when Vedika AI is unavailable (server down, timeout, usage limit). Obtain from <span className="font-mono">platform.openai.com/api-keys</span>.
+                Obtain from <span className="font-mono">platform.openai.com/api-keys</span>. If left blank, the server <span className="font-mono">OPENAI_API_KEY</span> environment variable is used.
               </p>
             </div>
           </div>

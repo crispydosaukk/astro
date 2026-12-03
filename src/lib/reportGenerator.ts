@@ -4,14 +4,6 @@ import { getServerOpenAIApiKey, fetchWithOpenAIFallback } from '@/lib/aiConfig';
 import { safeParseAIJson } from '@/lib/aiResponseParser';
 import { resolveVedicRemedies, ASTROPARIHAR_HOMAMS } from '@/lib/vedicRemediesEngine';
 import { resolveLalKitabRemedies } from '@/lib/lalKitabEngine';
-import {
-  fetchVedikaBirthChart,
-  fetchVedikaKundliMatching,
-  fetchVedikaDasha,
-  fetchVedikaDoshas,
-  queryVedikaAI,
-  formatToVedikaDateTime,
-} from '@/lib/vedikaClient';
 
 export async function generateReportDataInternal(
   type: string,
@@ -32,7 +24,7 @@ export async function generateReportDataInternal(
   const typeLower = (type || '').toLowerCase();
   const serviceIdLower = (details?.serviceId || '').toLowerCase();
 
-  // 1. If Kundli Matching, compute via Vedika AI
+  // 1. If Kundli Matching, compute deterministic Ashtakoot & Tamil 10-Poruthams
   const isKundliMatching =
     type.includes('Matching') ||
     type.includes('Gun Milan') ||
@@ -41,62 +33,13 @@ export async function generateReportDataInternal(
     Boolean(details.groomName) ||
     Boolean(details.dob && details.dob.includes('&'));
 
-  if (isKundliMatching && !reportJsonObj?.vedikaSource) {
+  if (isKundliMatching) {
     const groomName = details.groomName || 'Groom';
     const brideName = details.brideName || 'Bride';
     const [gDob, bDob] = (details.dob || '').split('&').map((s: string) => s.trim());
     const [gTob, bTob] = (details.time || details.tob || '').split('&').map((s: string) => s.trim());
     const [gPob, bPob] = (details.place || details.pob || '').split('&').map((s: string) => s.trim());
 
-    // 1a. Primary live ephemeris matching from Vedika AI
-    try {
-      const gDt = formatToVedikaDateTime(gDob || '1995-01-01', gTob || '12:00');
-      const bDt = formatToVedikaDateTime(bDob || '1996-01-01', bTob || '12:00');
-      const vMatchRes = await fetchVedikaKundliMatching({
-        male: { datetime: gDt, latitude: details.gLat || details.lat || 28.6139, longitude: details.gLon || details.lon || 77.209 },
-        female: { datetime: bDt, latitude: details.bLat || details.lat || 19.076, longitude: details.bLon || details.lon || 72.8777 },
-      });
-
-      if (vMatchRes.success && vMatchRes.data) {
-        const vData = vMatchRes.data;
-        const totalPts = vData.total_points ?? 28;
-        const maxPts = vData.maximum_points ?? 36;
-        const pct = vData.percentage ?? Math.round((totalPts / maxPts) * 100);
-
-        reportJsonObj = {
-          ...(reportJsonObj || {}),
-          groomName,
-          brideName,
-          groomDob: gDob,
-          brideDob: bDob,
-          totalScore: totalPts,
-          maximumPoints: maxPts,
-          percentage: pct,
-          status: vData.match_result?.status || (totalPts >= 18 ? 'Auspicious' : 'Inauspicious'),
-          verdict: vData.recommendation || vData.match_result?.description,
-          ashtakoot: vData.guna_kootas || [
-            { koot: 'Varna', score: vData.gunaDetails?.varna?.score ?? 1, max: 1 },
-            { koot: 'Vashya', score: vData.gunaDetails?.vashya?.score ?? 2, max: 2 },
-            { koot: 'Tara', score: vData.gunaDetails?.tara?.score ?? 3, max: 3 },
-            { koot: 'Yoni', score: vData.gunaDetails?.yoni?.score ?? 4, max: 4 },
-            { koot: 'Graha Maitri', score: vData.gunaDetails?.graha_maitri?.score ?? 5, max: 5 },
-            { koot: 'Gana', score: vData.gunaDetails?.gana?.score ?? 6, max: 6 },
-            { koot: 'Bhakoot', score: vData.gunaDetails?.bhakoot?.score ?? 7, max: 7 },
-            { koot: 'Nadi', score: vData.gunaDetails?.nadi?.score ?? 8, max: 8 },
-          ],
-          gunaDetails: vData.gunaDetails || reportJsonObj?.gunaDetails,
-          remedies: vData.remedies || reportJsonObj?.remedies,
-          femaleInfo: vData.female_info || reportJsonObj?.femaleInfo,
-          maleInfo: vData.male_info || reportJsonObj?.maleInfo,
-          vedikaSource: true,
-          engine: 'Vedika AI Intelligence (vedika.io)',
-        };
-      }
-    } catch (vMatchErr) {
-      console.warn('Vedika Kundli Matching notice:', vMatchErr);
-    }
-
-    // Always compute deterministic Vedic Ashtakoot & Tamil 10-Poruthams to enrich report
     const localMatch = calculateAshtakootGunMilan(
       gDob || '1995-01-01',
       gTob || '12:00',
@@ -109,20 +52,21 @@ export async function generateReportDataInternal(
     );
 
     if (reportJsonObj) {
-      reportJsonObj.tamil10Poruthams = localMatch.tamil10Poruthams;
-      if (!reportJsonObj.ashtakoot || reportJsonObj.ashtakoot.length === 0) {
-        reportJsonObj.ashtakoot = localMatch.ashtakoot;
-      }
-      reportJsonObj.manglikStatus = reportJsonObj.manglikStatus || localMatch.manglikStatus;
+      reportJsonObj = {
+        ...localMatch,
+        ...reportJsonObj,
+        tamil10Poruthams: localMatch.tamil10Poruthams,
+        ashtakoot: reportJsonObj.ashtakoot?.length ? reportJsonObj.ashtakoot : localMatch.ashtakoot,
+        manglikStatus: reportJsonObj.manglikStatus || localMatch.manglikStatus,
+      };
     } else {
       reportJsonObj = localMatch;
     }
   }
 
-  // 1b. Ensure precision astronomical birth chart is computed via Vedika AI
+  // 1b. Compute precision astronomical birth chart with local Vedic Ephemeris Engine
   if (
     !isKundliMatching &&
-    !reportJsonObj?.vedikaSource &&
     (details.dob || details.date || details.birthDate || !reportJsonObj)
   ) {
     const rawDob = details.dob || details.date || details.birthDate || '1995-01-01';
@@ -131,7 +75,7 @@ export async function generateReportDataInternal(
     const lat = Number(details.lat) || 28.6139;
     const lon = Number(details.lon) || 77.209;
 
-    let chart = calculateBirthChartData(
+    const chart = calculateBirthChartData(
       rawDob,
       rawTime,
       rawPlace,
@@ -140,65 +84,6 @@ export async function generateReportDataInternal(
       userName,
       details.gender || 'Male'
     );
-
-    // Fetch primary live ephemeris from Vedika AI
-    try {
-      const vDt = formatToVedikaDateTime(rawDob, rawTime);
-      const [vChartRes, vDashaRes, vDoshasRes] = await Promise.all([
-        fetchVedikaBirthChart({ datetime: vDt, latitude: lat, longitude: lon }),
-        fetchVedikaDasha({ datetime: vDt, latitude: lat, longitude: lon }),
-        fetchVedikaDoshas({ datetime: vDt, latitude: lat, longitude: lon }),
-      ]);
-
-      if (vChartRes.success && vChartRes.data) {
-        const vChart = vChartRes.data;
-        const vDasha = vDashaRes.success ? vDashaRes.data : null;
-        const vDoshas = vDoshasRes.success ? vDoshasRes.data : null;
-
-        const ascSign =
-          vChart.ascendant?.sign ||
-          (typeof vChart.ascendant === 'string' ? vChart.ascendant : chart.ascendant);
-        const moonSign = vChart.moonSign || chart.moonSign;
-        const sunSign = vChart.sunSign || chart.sunSign;
-        const nakshatraName =
-          vChart.nakshatra?.name ||
-          (typeof vChart.nakshatra === 'string' ? vChart.nakshatra : chart.nakshatra);
-
-        chart = ({
-          ...chart,
-          ascendant: ascSign,
-          moonSign: moonSign,
-          sunSign: sunSign,
-          nakshatra: nakshatraName,
-          tithi: vChart.tithi?.name || chart.tithi,
-          chartSvg: vChart.svg || (chart as any).chartSvg,
-          dasha: (vDasha
-            ? {
-                ...chart.dasha,
-                currentMahadasha:
-                  vDasha.current_dasha?.planet ||
-                  vDasha.current_dasha?.maha_dasha ||
-                  chart.dasha?.currentMahadasha,
-                currentAntardasha:
-                  vDasha.current_dasha?.antar_dasha || chart.dasha?.currentAntardasha,
-                dashaBalance: vDasha.dasha_balance,
-                guidance: vDasha.guidance,
-                mahaDasha: vDasha.maha_dasha || (chart.dasha as any)?.mahaDasha,
-              }
-            : chart.dasha) as any,
-          doshas: (vDoshas
-            ? {
-                mangalDosha: vDoshas.mangal_dosha,
-                kaalSarpDosha: vDoshas.kaal_sarp_dosha,
-                pitruDosha: vDoshas.pitru_dosha,
-              }
-            : chart.doshas) as any,
-          vedikaSource: true,
-        }) as any;
-      }
-    } catch (vErr) {
-      console.warn('Vedika birth chart ephemeris notice:', vErr);
-    }
 
     reportJsonObj = {
       recommendationTitle: reportJsonObj?.recommendationTitle || 'Vedic Janam Kundli & Horoscope Reading',
@@ -220,7 +105,6 @@ export async function generateReportDataInternal(
       karana: chart.karana,
       ishtaDevata: chart.ishtaDevata,
       doshas: (chart as any).doshas || reportJsonObj?.doshas,
-      vedikaSource: (chart as any).vedikaSource || reportJsonObj?.vedikaSource,
       lalKitabRemedies: resolveLalKitabRemedies(chart),
       unifiedRemedies: [
         resolveVedicRemedies({
@@ -230,7 +114,7 @@ export async function generateReportDataInternal(
           concern: details.primaryConcern || type,
         }),
       ],
-      engine: 'Vedika AI Intelligence (vedika.io)',
+      engine: 'AstroParihar Vedic Ephemeris Engine',
     };
   }
 
@@ -279,7 +163,6 @@ export async function generateReportDataInternal(
     serviceIdLower === 'svc-fasting' ||
     serviceIdLower.includes('fasting');
 
-  // 2. Primary Natural Language Vedic Synthesis from Vedika AI
   const userQuery =
     details.primaryConcern ||
     details.userQuery ||
@@ -287,46 +170,22 @@ export async function generateReportDataInternal(
     details.category ||
     type;
 
-  try {
-    const rawDob = details.dob || details.date || details.birthDate || '1995-01-01';
-    const rawTime = details.time || details.tob || details.birthTime || '12:00 PM';
-    const vDt = formatToVedikaDateTime(rawDob, rawTime);
+  // 2. Deterministic Baseline Analysis (enriched below if OpenAI is active)
+  if (!reportJsonObj?.astrologicalAnalysis) {
+    const activeLagna = reportJsonObj?.ascendant || 'Vedic';
+    const activeMoon = reportJsonObj?.moonSign || 'Moon';
+    const activeNakshatra = reportJsonObj?.nakshatra || '';
+    const activeDasha = reportJsonObj?.dasha?.currentMahadasha
+      ? `${reportJsonObj.dasha.currentMahadasha} Mahadasha (${reportJsonObj.dasha.currentAntardasha || ''})`
+      : 'Active Vimshottari Cycle';
 
-    const vQueryRes = await queryVedikaAI({
-      question: `Generate an authoritative, detailed Vedic astrology report for ${type}. Devotee: ${userName}, Lagna: ${reportJsonObj?.ascendant || 'Vedic'}, Moon Sign: ${reportJsonObj?.moonSign || 'Moon'}, Nakshatra: ${reportJsonObj?.nakshatra || 'Vedic'}, Active Dasha: ${reportJsonObj?.dasha?.currentMahadasha || 'Active'}. Focus area: ${userQuery}. Provide comprehensive cosmic analysis of life path, career, financial growth, planetary remedies, and spiritual guidance.`,
-      birthDetails: {
-        datetime: vDt,
-        latitude: Number(details.lat) || 28.6139,
-        longitude: Number(details.lon) || 77.209,
-      },
-    });
-
-    const vAnswer = vQueryRes.success ? (vQueryRes.data?.response || vQueryRes.data?.answer) : undefined;
-    if (vAnswer && typeof vAnswer === 'string') {
-      if (!reportJsonObj) reportJsonObj = {};
-      reportJsonObj.astrologicalAnalysis = vAnswer;
-      reportJsonObj.summary = vAnswer.slice(0, 320);
-      reportJsonObj.vedikaAiExplanation = vAnswer;
-      reportJsonObj.engine = 'Vedika AI Intelligence (vedika.io)';
-    }
-    if (!reportJsonObj?.astrologicalAnalysis) {
-      const activeLagna = reportJsonObj?.ascendant || 'Vedic';
-      const activeMoon = reportJsonObj?.moonSign || 'Moon';
-      const activeNakshatra = reportJsonObj?.nakshatra || '';
-      const activeDasha = reportJsonObj?.dasha?.currentMahadasha
-        ? `${reportJsonObj.dasha.currentMahadasha} Mahadasha (${reportJsonObj.dasha.currentAntardasha || ''})`
-        : 'Active Vimshottari Cycle';
-
-      if (!reportJsonObj) reportJsonObj = {};
-      reportJsonObj.astrologicalAnalysis = `Authoritative Vedic Analysis for ${userName} (${type}):\n\n• Ascendant (Lagna): Born under ${activeLagna} Ascendant, establishing foundational vitality and purposeful life direction.\n• Moon Sign & Nakshatra: Governed by ${activeMoon} Rashi in ${activeNakshatra} Nakshatra, shaping emotional depth, intuition, and mental acumen.\n• Active Planetary Period: You are currently navigating your ${activeDasha}. This planetary transit emphasizes strategic consolidation, spiritual alignment, and purposeful decisions in ${currentYear}.\n\nPlanetary alignments encourage regular adherence to your prescribed Vedic remedies and sattvic disciplines to harmonize karmic influences and magnetize divine grace.`;
-      reportJsonObj.summary = `Vedic reading for ${userName}: ${activeLagna} Lagna with ${activeMoon} Moon. Navigating ${activeDasha} in ${currentYear}.`;
-      reportJsonObj.engine = 'Vedika AI Intelligence (vedika.io)';
-    }
-  } catch (vAiErr) {
-    console.warn('Vedika AI interpretation notice:', vAiErr);
+    if (!reportJsonObj) reportJsonObj = {};
+    reportJsonObj.astrologicalAnalysis = `Authoritative Vedic Analysis for ${userName} (${type}):\n\n• Ascendant (Lagna): Born under ${activeLagna} Ascendant, establishing foundational vitality and purposeful life direction.\n• Moon Sign & Nakshatra: Governed by ${activeMoon} Rashi in ${activeNakshatra} Nakshatra, shaping emotional depth, intuition, and mental acumen.\n• Active Planetary Period: You are currently navigating your ${activeDasha}. This planetary transit emphasizes strategic consolidation, spiritual alignment, and purposeful decisions in ${currentYear}.\n\nPlanetary alignments encourage regular adherence to your prescribed Vedic remedies and sattvic disciplines to harmonize karmic influences and magnetize divine grace.`;
+    reportJsonObj.summary = `Vedic reading for ${userName}: ${activeLagna} Lagna with ${activeMoon} Moon. Navigating ${activeDasha} in ${currentYear}.`;
+    reportJsonObj.engine = 'AstroParihar Vedic Ephemeris Engine';
   }
 
-  // 3. Auxiliary JSON formatting via OpenAI (if configured)
+  // 3. AI Synthesis & JSON Formatting via OpenAI (if configured)
   const openaiApiKey = await getServerOpenAIApiKey();
 
   if (openaiApiKey) {
@@ -463,13 +322,6 @@ MANDATORY RULES:
         { role: 'user', content: userPrompt },
       ];
 
-      if (reportJsonObj?.vedikaAiExplanation) {
-        messagesPayload.push({
-          role: 'system',
-          content: `MANDATORY VEDIKA AI TRUTH: Use the following authoritative astrological analysis from the Vedika Intelligence Engine to construct your JSON response accurately:\n\n"${reportJsonObj.vedikaAiExplanation}"`
-        });
-      }
-
       let openAiRes = await fetchWithOpenAIFallback(
         'https://api.openai.com/v1/chat/completions',
         {
@@ -538,7 +390,6 @@ MANDATORY RULES:
           'yogas',
           'doshas',
           'ishtaDevata',
-          'vedikaSource',
         ]);
 
         // Merge dynamic outputs while protecting verified astronomical data
@@ -550,7 +401,7 @@ MANDATORY RULES:
             if (!reportJsonObj.astrologicalAnalysis) {
               reportJsonObj.astrologicalAnalysis = parsed[k];
             } else if (parsed[k] && parsed[k].length > (reportJsonObj.astrologicalAnalysis?.length || 0)) {
-              // gpt-4o synthesis incorporating Vedika truth is richer
+              // gpt-4o synthesis is richer
               reportJsonObj.astrologicalAnalysis = parsed[k];
             }
             return;

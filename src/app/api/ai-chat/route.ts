@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerOpenAIApiKey, getServerVedikaApiKey, fetchWithOpenAIFallback } from '@/lib/aiConfig';
-import { queryVedikaAI, formatToVedikaDateTime } from '@/lib/vedikaClient';
+import { getServerOpenAIApiKey, fetchWithOpenAIFallback } from '@/lib/aiConfig';
 import { safeParseAIJson } from '@/lib/aiResponseParser';
 import { getSettings } from '@/lib/settings';
 import { adminDb } from '@/lib/firebase/admin';
@@ -288,8 +287,6 @@ function stripTrailingAstrologerQuestions(text: string, language?: string): stri
 }
 
 function generateVedicFallbackResponse(params: {
-  vedikaAnswer?: string;
-  vedikaRecommendations?: string[];
   userQuery: string;
   userName: string;
   language: string;
@@ -314,8 +311,6 @@ function generateVedicFallbackResponse(params: {
   pariharProtocol: RemedyProtocol48Day | null;
 } {
   const {
-    vedikaAnswer,
-    vedikaRecommendations = [],
     userQuery,
     userName,
     language,
@@ -379,11 +374,6 @@ function generateVedicFallbackResponse(params: {
       userQuery
     );
 
-  const cleanVedika = (vedikaAnswer || '')
-    .replace(/(\r\n|\n)+[—–-]\s*Vedika\s*$/i, '')
-    .replace(/(\r\n|\n)+Vedika\s*$/i, '')
-    .trim();
-
   const domain = evidence?.domain || 'general';
 
   if (isDirectCalculation && chart) {
@@ -424,92 +414,6 @@ function generateVedicFallbackResponse(params: {
 ${planetsFormatted}
 
 *Calculated facts are derived directly from deterministic celestial mechanics without conversational approximation.*`;
-  } else if (cleanVedika && cleanVedika.length >= 25) {
-    // ── LIVE VEDIKA AI ENGINE RESPONSE ──────────────────────────────────────────
-    // Vedika AI provided an authentic, personalized Vedic answer to the devotee's query!
-    let intro = '';
-    const hasGreeting = /^(namaste|namaskaram|vanakkam|namaskara|pranam|శుభాశీస్సులు|నమస్కారం|नमस्ते|வணக்கம்|ನಮಸ್ಕಾರ|നമസ്കാരം)/i.test(
-      cleanVedika
-    );
-
-    if (!hasGreeting) {
-      if (isTelugu) {
-        intro = `**నమస్కారం మరియు దివ్య శుభాశీస్సులు!** 🙏\n\nనేను **${personaName}**, మీ వేద జ్యోతిష మార్గదర్శకుడిని.\n\n`;
-      } else if (isHindi) {
-        intro = `**नमस्ते एवं दिव्य आशीर्वाद!** 🙏\n\nमैं **${personaName}**, आपका व्यक्तिगत वैदिक ज्योतिष मार्गदर्शक हूँ।\n\n`;
-      } else if (isTamil) {
-        intro = `**வணக்கம் மற்றும் திவ்ய ஆசிகள்!** 🙏\n\nநான் **${personaName}**, உங்கள் தனிப்பட்ட வேத ஜோதிட வழிகாட்டி.\n\n`;
-      } else if (isKannada) {
-        intro = `**ನಮಸ್ಕಾರ ಮತ್ತು ಶುಭಾಶೀರ್ವಾದಗಳು!** 🙏\n\nನಾನು **${personaName}**, ನಿಮ್ಮ ವೈದಿಕ ಜ್ಯೋತಿಷ್ಯ ಮಾರ್ಗದರ್ಶಕ.\n\n`;
-      } else if (isMalayalam) {
-        intro = `**നമസ്കാരം ദൈവാനുഗ്രഹവും!** 🙏\n\nഞാൻ **${personaName}**, നിങ്ങളുടെ വേദ ജ്യോതിഷ മാർഗ്ഗദർശി.\n\n`;
-      } else {
-        intro = `**Namaste and Divine Blessings!** 🙏\n\nI am **${personaName}**, your personal Vedic Astrologer & spiritual guide.\n\n`;
-      }
-    }
-
-    let remedialSection = '';
-    const needsRemedy = isRemedyRequested || isRemedyExplicitlyRequested(userQuery);
-
-    if (needsRemedy && activeProtocol) {
-      if (isTelugu) {
-        remedialSection = `\n\n### 🪔 48 రోజుల పవిత్ర పరిహార ప్రోటోకాల్ (శాంతి పరిహారాలు)
-• **అధిష్టాన దైవం & హోమం**: **${presidingDeity}** అనుగ్రహం కొరకు **${homamName}** (${homamDay}) సంకల్పం చేయించండి.
-• **నిత్య సాధన మంత్రం**: ప్రతిరోజూ సూర్యోదయ వేళలో "${dailyMantra}" ను **${japaCount}** భక్తితో జపించండి.
-• **24వ రోజు దానం (మధ్యంతర సంకల్పం)**: ${charityDaana}.
-• **48వ రోజు పూర్ణాహుతి**: ${culminationAction}.
-${varjyaWarning ? `• **లాల్ కితాబ్ వర్జ్య నియమం (నిషేధాలు)**: ${varjyaWarning}. ఎట్టి పరిస్థితుల్లోనూ దీనిని చేయకూడదు.` : ''}`;
-      } else if (isHindi) {
-        remedialSection = `\n\n### 🪔 48-दिवसीय पवित्र परिहार संकल्प
-• **अधिष्ठाता देव एवं होम**: **${presidingDeity}** की प्रसन्नता हेतु **${homamName}** (${homamDay}) का अनुष्ठान कराएं।
-• **दैनिक साधना मंत्र**: प्रतिदिन सूर्योदय के समय "${dailyMantra}" का **${japaCount}** श्रद्धापूर्वक जप करें।
-• **24वें दिन का दान**: ${charityDaana}।
-• **48वें दिन पूर्णाहुति**: ${culminationAction}।
-${varjyaWarning ? `• **लाल किताब वर्ज्य नियम**: ${varjyaWarning}। इसका कड़ाई से पालन करें।` : ''}`;
-      } else if (isTamil) {
-        remedialSection = `\n\n### 🪔 48 நாட்கள் பரிகார சங்கல்பம்
-• **இஷ்ட தெய்வம் & ஹோமம்**: **${presidingDeity}** அருளுக்காக **${homamName}** (${homamDay}) சங்கல்பம் செய்யவும்.
-• **தினசரி மந்திர ஜெபம்**: தினமும் "${dailyMantra}" மந்திரத்தை **${japaCount}** முறை ஜெபிக்கவும்.
-• **24-வது நாள் தானம்**: ${charityDaana}.
-• **48-வது நாள் பூர்ணாஹுதி**: ${culminationAction}.`;
-      } else if (isKannada) {
-        remedialSection = `\n\n### 🪔 48 ದಿನಗಳ ಪವಿತ್ರ ಪರಿಹಾರ ಸಂಕಲ್ಪ
-• **ಅಧಿಷ್ಠಾನ ದೈವ & ಹೋಮ**: **${presidingDeity}** ಅನುಗ್ರಹಕ್ಕಾಗಿ **${homamName}** (${homamDay}) ಸಂಕಲ್ಪ ಮಾಡಿ.
-• **ನಿತ್ಯ ಮಂತ್ರ ಜಪ**: ಪ್ರತಿದಿನ "${dailyMantra}" ಮಂತ್ರವನ್ನು **${japaCount}** ಬಾರಿ ಶ್ರದ್ಧೆಯಿಂದ ಜಪಿಸಿ.
-• **24ನೇ ದಿನದ ದಾನ**: ${charityDaana}.
-• **48ನೇ ದಿನ ಪೂರ್ಣಾಹುತಿ**: ${culminationAction}.`;
-      } else if (isMalayalam) {
-        remedialSection = `\n\n### 🪔 48 ദിവസത്തെ പരിഹാര സങ്കൽപം
-• **ഇഷ്ടദേവത & ഹോമം**: **${presidingDeity}** പ്രീതിക്കായി **${homamName}** (${homamDay}) അനുഷ്ഠിക്കുക.
-• **നിത്യ മന്ത്ര ജപം**: ദിവസവും "${dailyMantra}" **${japaCount}** തവണ ജപിക്കുക.
-• **24-ാം ദിവസം ദാനം**: ${charityDaana}.
-• **48-ാം ദിവസം പൂർണ്ണാഹുതി**: ${culminationAction}.`;
-      } else {
-        remedialSection = `\n\n### 🪔 48-Day Sacred Mandala Parihar Protocol
-• **Presiding Deity & Homam**: Consecrate the **${homamName}** dedicated to **${presidingDeity}** on an auspicious **${homamDay}**.
-• **Daily Sadhana Mantra**: Recite the sacred mantra "${dailyMantra}" **${japaCount}** during Brahma Muhurta or sunrise.
-• **Day 24 Sacred Daana (Mid-Mandala)**: ${charityDaana}.
-• **Day 48 Purnahuti (Culmination)**: ${culminationAction}.
-${varjyaWarning ? `• **Lal Kitab Varjya (Forbidden Action)**: ${varjyaWarning}. Avoid this strictly to preserve spiritual merits.` : ''}`;
-      }
-    }
-
-    let benediction = '';
-    if (isTelugu) {
-      benediction = `\n\nభగవాన్ పరమశివుడు మరియు జగన్మాత పార్వతీదేవి దివ్య అనుగ్రహంతో మీ సకల కోరికలు నెరవేరి, ఆయురారోగ్య ఐశ్వర్యాలు కలగాలని ఆశీర్వదిస్తున్నాను. **ఓం శాంతిః!**`;
-    } else if (isHindi) {
-      benediction = `\n\nभगवान शिव और माता पार्वती की असीम अनुकंपा से आपका जीवन सुख, शांति और सौभाग्य से परिपूर्ण हो। **ॐ शांतिः!**`;
-    } else if (isTamil) {
-      benediction = `\n\nசிவபெருமான் மற்றும் அன்னை பார்வதியின் திருவருளால் உங்கள் வாழ்வில் அனைத்து நன்மைகளும் அமைதியும் பெருகட்டும். **ஓம் சாந்தி!**`;
-    } else if (isKannada) {
-      benediction = `\n\nಭಗವಾನ್ ಶಿವ ಮತ್ತು ಪಾರ್ವತಿ ದೇವಿಯ ದಿವ್ಯ ಆಶೀರ್ವಾದದಿಂದ ನಿಮ್ಮ ಸರ್ವ ಕಾರ್ಯಗಳು ಸಿದ್ಧಿಸಲಿ. **ಓಂ ಶಾಂತಿಃ!**`;
-    } else if (isMalayalam) {
-      benediction = `\n\nഭഗവാൻ ശിവന്റെയും പാർവ്വതീദേവിയുടെയും ദിവ്യാനുഗ്രഹത്താൽ സർവ്വ ഐശ്വര്യങ്ങളും ഉണ്ടാകട്ടെ. **ഓം ശാന്തിഃ!**`;
-    } else {
-      benediction = `\n\nMay Lord Shiva and Goddess Parvathi shower their divine grace upon your path with peace, clarity, protection, and fulfillment. **Om Shanti!**`;
-    }
-
-    responseBody = `${intro}${cleanVedika}${remedialSection}${benediction}`;
   } else if (isTelugu) {
     // ── DETERMINISTIC LOCAL ENGINE FALLBACK (TELUGU) ──────────────────────────
     let domainSpecificInsights = '';
@@ -714,11 +618,6 @@ May Lord Shiva and Goddess Parvathi shower their divine grace upon your path wit
 
   // 7. Structured Follow-up Recommendations
   let finalRecommendations: string[] = [];
-  if (Array.isArray(vedikaRecommendations) && vedikaRecommendations.length >= 3) {
-    finalRecommendations = vedikaRecommendations
-      .filter((r) => typeof r === 'string' && r.trim().length > 0)
-      .slice(0, 6);
-  }
 
   if (finalRecommendations.length < 4) {
     finalRecommendations = isTelugu
@@ -932,19 +831,12 @@ export async function POST(req: Request) {
       });
     }
 
-    // 4. Resolve AI Engine Keys
+    // 4. Resolve AI Engine Key
     const openaiApiKey = await getServerOpenAIApiKey();
-    const vedikaApiKey = await getServerVedikaApiKey();
 
-    if (!openaiApiKey && !vedikaApiKey) {
-      // Refund if all keys are missing
-      if (deductedAmount > 0 && userRef) {
-        await userRef.set({ walletBalance: initialBalance }, { merge: true });
-      }
-      return NextResponse.json(
-        { error: 'AI Astrologer service is temporarily unavailable. Your wallet has not been charged.' },
-        { status: 503 }
-      );
+    if (!openaiApiKey) {
+      // Fall back to deterministic Vedic Engine when OpenAI key is missing without breaking chat flow
+      console.warn('OpenAI API key missing in ai-chat; continuing with AstroParihar Vedic Engine.');
     }
 
     const currentYear = new Date().getFullYear();
@@ -1432,45 +1324,12 @@ You MUST respond STRICTLY in JSON format matching this schema:
     // 8. Generate AI Response
     let replyContent = '';
     let recommendations: string[] = [];
-    let vedikaTruth = '';
-    let vedikaRecommendations: string[] = [];
 
-    try {
-      const vDt = birthInfo?.dob ? formatToVedikaDateTime(birthInfo.dob, birthInfo.tob || '12:00') : undefined;
-      const vRes = await queryVedikaAI({
-        question: `Devotee Question: "${latestUserMessage}". Context: ${userContext || 'Astrological Consultation'}. Name: ${cleanUserName}, Moon Sign: ${chart?.moonSign || 'Vedic'}, Nakshatra: ${chart?.nakshatra || 'Vedic'}. Provide authoritative Vedic Jyotish guidance.`,
-        language,
-        birthDetails: vDt ? {
-          datetime: vDt,
-          latitude: Number(birthInfo?.lat) || 28.6139,
-          longitude: Number(birthInfo?.lon) || 77.209,
-        } : undefined,
-      });
-
-      if (vRes.success && (vRes.data?.response || vRes.data?.answer || vRes.data?.text)) {
-        vedikaTruth = (vRes.data.response || vRes.data.answer || vRes.data.text) || '';
-        if (Array.isArray(vRes.data?.followUpSuggestions) && vRes.data.followUpSuggestions.length > 0) {
-          vedikaRecommendations = vRes.data.followUpSuggestions;
-        } else if (Array.isArray(vRes.data?.followUps) && vRes.data.followUps.length > 0) {
-          vedikaRecommendations = vRes.data.followUps;
-        }
-      }
-    } catch (vErr) {
-      console.warn('[Vedika] AI chat query notice, continuing with local evidence fallback:', vErr);
-    }
-
-    // Inject Vedika's advisory insights if available, but never allow conversational text to override deterministic ephemeris calculations or diagnostic queries
+    // Ensure strict calculation & engine provenance adherence on mathematical/chart queries
     const isDirectCalculationQuery =
       /calculate|exact degree|planetary position|ayanamsa|birth-chart information|testing your astronomical|nakshatra lord|pada|available in your system|provenance|calculation engine|which engine|what engine|api used|remaining arc|dasha balance|do not invent|lahiri|sidereal zodiac/i.test(
         latestUserMessage
       );
-
-    if (vedikaTruth && !isDirectCalculationQuery) {
-      conversationMessages.push({
-        role: 'system',
-        content: `SUPPLEMENTARY JYOTISH ADVISORY INSIGHT (VEDIKA ENGINE): The following provides additional spiritual nuance for the devotee's query from Vedika AI ephemeris. Incorporate its rich spiritual blessings, but ensure all planetary positions, degrees, nakshatras, nakshatra lords, and dasha dates strictly conform to the VERIFIED ASTRONOMICAL VEDIC JANAM KUNDLI provided in the system prompt:\n\n"${vedikaTruth}"`
-      });
-    }
 
     if (isDirectCalculationQuery) {
       conversationMessages.push({
@@ -1483,7 +1342,7 @@ You MUST respond STRICTLY in JSON format matching this schema:
       });
     }
 
-    // 9. Format & Translate via OpenAI (with seamless Vedika AI & Vedic Engine fallback)
+    // 9. Format & Translate via OpenAI (with deterministic Vedic Engine fallback)
     let response: Response | null = null;
     if (openaiApiKey) {
       try {
@@ -1538,38 +1397,9 @@ You MUST respond STRICTLY in JSON format matching this schema:
 
     if (!response || !response.ok) {
       const errStatus = response ? response.status : 'offline';
-      console.warn(`OpenAI completion unavailable (${errStatus}), activating Vedika AI & Vedic Engine fallback...`);
-
-      // If vedikaTruth was not fetched yet, fetch now directly with devotee question
-      if (!vedikaTruth) {
-        try {
-          const vDt = birthInfo?.dob ? formatToVedikaDateTime(birthInfo.dob, birthInfo.tob || '12:00') : undefined;
-          const langInstruction = language !== 'English' ? ` Please reply in ${language}.` : '';
-          const fallbackVedika = await queryVedikaAI({
-            question: `${latestUserMessage}${langInstruction}`,
-            language,
-            birthDetails: vDt ? {
-              datetime: vDt,
-              latitude: Number(birthInfo?.lat) || 28.6139,
-              longitude: Number(birthInfo?.lon) || 77.209,
-            } : undefined,
-          });
-          if (fallbackVedika.success && (fallbackVedika.data?.answer || fallbackVedika.data?.response || fallbackVedika.data?.text)) {
-            vedikaTruth = fallbackVedika.data.answer || fallbackVedika.data.response || fallbackVedika.data.text || '';
-            if (Array.isArray(fallbackVedika.data?.followUpSuggestions) && fallbackVedika.data.followUpSuggestions.length > 0) {
-              vedikaRecommendations = fallbackVedika.data.followUpSuggestions;
-            } else if (Array.isArray(fallbackVedika.data?.followUps) && fallbackVedika.data.followUps.length > 0) {
-              vedikaRecommendations = fallbackVedika.data.followUps;
-            }
-          }
-        } catch (vErr) {
-          console.warn('Fallback Vedika query warning:', vErr);
-        }
-      }
+      console.warn(`OpenAI completion unavailable (${errStatus}), activating AstroParihar Vedic Engine fallback...`);
 
       parsed = generateVedicFallbackResponse({
-        vedikaAnswer: vedikaTruth,
-        vedikaRecommendations,
         userQuery: latestUserMessage,
         userName: cleanUserName,
         language,

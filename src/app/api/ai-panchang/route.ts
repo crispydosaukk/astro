@@ -3,7 +3,6 @@ import { getAIPromptSettings } from '@/lib/aiPromptSettings';
 import { calculatePanchang } from '@/lib/panchangEngine';
 import { getServerOpenAIApiKey, fetchWithOpenAIFallback } from '@/lib/aiConfig';
 import { safeParseAIJson } from '@/lib/aiResponseParser';
-import { fetchVedikaPanchang, queryVedikaAI } from '@/lib/vedikaClient';
 
 export async function POST(req: Request) {
   try {
@@ -11,67 +10,17 @@ export async function POST(req: Request) {
     const {
       date = new Date().toISOString().split('T')[0],
       location = 'New Delhi, Delhi, India',
-      latitude,
-      longitude,
     } = body;
 
-    // 1. Calculate Astronomical Panchang data with local engine as baseline
-    let panchang = calculatePanchang(date, location);
-    let vedikaLive: any = null;
+    // 1. Calculate Astronomical Panchang data with local deterministic engine
+    const panchang = calculatePanchang(date, location);
 
-    // 2. Fetch Primary Live Ephemeris from Vedika AI
-    try {
-      const vPanchangRes = await fetchVedikaPanchang({
-        date,
-        latitude: latitude || 28.6139,
-        longitude: longitude || 77.209,
-      });
-
-      if (vPanchangRes.success && vPanchangRes.data) {
-        vedikaLive = vPanchangRes.data;
-        if (vedikaLive.tithi?.name) panchang.tithi = vedikaLive.tithi.name;
-        if (vedikaLive.nakshatra?.name) panchang.nakshatra = vedikaLive.nakshatra.name;
-        if (vedikaLive.yoga?.name) panchang.yoga = vedikaLive.yoga.name;
-        if (vedikaLive.karana?.name) panchang.karana = vedikaLive.karana.name;
-        if (vedikaLive.sunrise) panchang.sunrise = vedikaLive.sunrise;
-        if (vedikaLive.sunset) panchang.sunset = vedikaLive.sunset;
-        if (vedikaLive.rahu_kaal?.start && vedikaLive.rahu_kaal?.end) {
-          panchang.rahuKaal = {
-            start: vedikaLive.rahu_kaal.start,
-            end: vedikaLive.rahu_kaal.end,
-          };
-        }
-      }
-    } catch (vErr) {
-      console.warn('Vedika Panchang live fetch notice:', vErr);
-    }
-
-    // 3. Query Vedika AI Intelligence for authentic Vedic synthesis
-    let vedikaSummary = '';
-    try {
-      const vQuery = await queryVedikaAI({
-        question: `Explain today's Panchang alignments for date ${date} in ${location}. Tithi is ${panchang.paksha} ${panchang.tithi}, Nakshatra is ${panchang.nakshatra}, Yoga is ${panchang.yoga}, Karana is ${panchang.karana}. Provide cosmic energy overview, auspicious activities, and inauspicious precautions during Rahu Kaal.`,
-        birthDetails: {
-          datetime: `${date}T12:00:00`,
-          latitude: latitude || 28.6139,
-          longitude: longitude || 77.209,
-        },
-      });
-
-      if (vQuery.success && (vQuery.data?.response || vQuery.data?.answer)) {
-        vedikaSummary = (vQuery.data.response || vQuery.data.answer) || '';
-      }
-    } catch (vAiErr) {
-      console.warn('Vedika AI summary notice:', vAiErr);
-    }
-
-    // 4. Fallback to OpenAI if configured
+    // 2. Synthesize AI Panchang narrative via OpenAI (if configured)
     const openaiApiKey = await getServerOpenAIApiKey();
 
     if (!openaiApiKey) {
       return NextResponse.json({
         panchang,
-        vedikaLive,
         aiSummary: {
           dailyVedicSummary: `On ${panchang.formattedDate} in ${location}, cosmic energies are governed by ${panchang.paksha} Paksha ${panchang.tithi} and ${panchang.nakshatra} Nakshatra. The prevailing ${panchang.yoga} Yoga fosters focused endeavors and spiritual clarity.`,
           favorableActivities: [
@@ -129,13 +78,6 @@ export async function POST(req: Request) {
       { role: 'user', content: userPrompt },
     ];
 
-    if (vedikaSummary) {
-      messagesPayload.push({
-        role: 'system',
-        content: `MANDATORY VEDIKA AI TRUTH: Use the following authoritative astrological summary from the Vedika Intelligence Engine to construct your JSON response accurately:\n\n"${vedikaSummary}"`
-      });
-    }
-
     let openAiRes = await fetchWithOpenAIFallback(
       'https://api.openai.com/v1/chat/completions',
       {
@@ -177,27 +119,14 @@ export async function POST(req: Request) {
       const aiJson = await openAiRes.json();
       const parsedAi = safeParseAIJson(aiJson.choices?.[0]?.message?.content) || {};
 
-      // Enrich with live Vedika guidance if present
-      if (vedikaLive?.guidance?.summary && !parsedAi.dailyVedicSummary) {
-        parsedAi.dailyVedicSummary = vedikaLive.guidance.summary;
-      }
-      if (Array.isArray(vedikaLive?.guidance?.bestActivities) && (!parsedAi.favorableActivities || parsedAi.favorableActivities.length === 0)) {
-        parsedAi.favorableActivities = vedikaLive.guidance.bestActivities;
-      }
-      if (Array.isArray(vedikaLive?.guidance?.activitiesToAvoid) && (!parsedAi.inauspiciousPrecautions || parsedAi.inauspiciousPrecautions.length === 0)) {
-        parsedAi.inauspiciousPrecautions = vedikaLive.guidance.activitiesToAvoid;
-      }
-
       return NextResponse.json({
         panchang,
-        vedikaLive,
         aiSummary: parsedAi,
       });
     }
 
     return NextResponse.json({
       panchang,
-      vedikaLive,
       aiSummary: {
         dailyVedicSummary: `Daily Vedic Panchang calculations for ${location} on ${panchang.formattedDate}. Active ${panchang.paksha} Paksha ${panchang.tithi} with ${panchang.nakshatra} Nakshatra.`,
         favorableActivities: [
