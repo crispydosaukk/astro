@@ -37,6 +37,9 @@ export interface AstrologerApp {
   skills?: string | string[];
   specialisations?: string[];
   speciality?: string;
+  strongestAreas?: string[] | string;
+  strongestArea?: string;
+  strongestConsultationArea?: string[] | string;
   experience?: string;
   qualification?: string;
   learningBackground?: string;
@@ -59,12 +62,38 @@ export interface AstrologerApp {
     fileName?: string;
     fileSize?: string;
   }>;
+  customFields?: Array<{
+    fieldId?: string;
+    sectionId?: string;
+    sectionTitle?: string;
+    label?: string;
+    type?: string;
+    value?: any;
+    fileName?: string;
+  }>;
   status: string;
   isVerified?: boolean;
   isOnline?: boolean;
   tokenNumber?: string | number;
   createdAt?: string;
   appliedAt?: string;
+}
+
+function resolveStrongestAreas(app: Partial<AstrologerApp> & Record<string, any>): string[] {
+  const raw =
+    app.strongestAreas ??
+    app.strongestConsultationArea ??
+    app.strongestArea ??
+    app.applicationData?.strongestAreas ??
+    app.applicationData?.strongestConsultationArea ??
+    app.applicationData?.strongestArea;
+  if (Array.isArray(raw)) {
+    return raw.map((v) => String(v || '').trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
 }
 
 export default function AdminAstrologerApplicationsTable() {
@@ -113,6 +142,7 @@ export default function AdminAstrologerApplicationsTable() {
             whatsapp: existing.whatsapp || d.whatsapp || existing.phone || d.phone || '',
             city: existing.city || existing.location || d.location || d.city || 'India',
             skills: existing.skills || existing.speciality || d.specialisations || 'Vedic Astrology',
+            strongestAreas: resolveStrongestAreas({ ...d, ...existing }),
             experience: existing.experience || d.experience || '5+ Years',
             qualification: existing.qualification || d.learningBackground || d.courseDetails || '',
             bio: existing.bio || existing.about || d.bio || '',
@@ -124,6 +154,7 @@ export default function AdminAstrologerApplicationsTable() {
             panDocument: existing.panDocument || d.panDocument || d.applicationData?.panDocument || '',
             panFileName: existing.panFileName || d.panFileName || 'PAN_Document',
             otherDocuments: existing.otherDocuments || d.otherDocuments || d.applicationData?.otherDocuments || [],
+            customFields: existing.customFields || d.customFields || d.applicationData?.customFields || [],
             tokenNumber: existing.tokenNumber || d.tokenNumber || d.referenceId || String(docSnap.id).slice(-4),
             createdAt: existing.createdAt || d.createdAt || d.appliedAt || existing.appliedAt || new Date().toISOString(),
           } as AstrologerApp);
@@ -323,8 +354,15 @@ export default function AdminAstrologerApplicationsTable() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-4 text-muted-foreground truncate max-w-[160px]">
-                      {Array.isArray(ast.skills) ? ast.skills.join(', ') : (ast.skills || 'Vedic Jyotish')}
+                    <td className="px-5 py-4 text-muted-foreground max-w-[200px]">
+                      <div className="truncate">
+                        {Array.isArray(ast.skills) ? ast.skills.join(', ') : (ast.skills || 'Vedic Jyotish')}
+                      </div>
+                      {resolveStrongestAreas(ast).length > 0 && (
+                        <div className="text-[11px] text-primary font-medium truncate mt-0.5">
+                          Areas: {resolveStrongestAreas(ast).join(', ')}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-4 text-foreground whitespace-nowrap">
                       <div className="flex items-center gap-1 text-xs">
@@ -470,6 +508,23 @@ export default function AdminAstrologerApplicationsTable() {
                                 : (selectedApp.skills || 'Vedic Astrology')}
                             </span>
                           </p>
+                          <div>
+                            <span className="text-muted-foreground font-medium">Strongest Consultation Area(s) (Ashtadigbandhana):</span>
+                            {resolveStrongestAreas(selectedApp).length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5 mt-1">
+                                {resolveStrongestAreas(selectedApp).map((area, idx) => (
+                                  <span
+                                    key={`sel-area-${idx}`}
+                                    className="text-[11px] font-bold bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/20"
+                                  >
+                                    {area}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="font-bold text-foreground ml-1">Not specified</span>
+                            )}
+                          </div>
                           <p>
                             <span className="text-muted-foreground font-medium">Languages:</span>{' '}
                             <span className="font-bold text-foreground">
@@ -644,6 +699,55 @@ export default function AdminAstrologerApplicationsTable() {
                         ) : null}
                       </div>
                     </div>
+
+                    {/* Section 3: Additional Dynamic Custom Form Responses */}
+                    {Array.isArray(selectedApp.customFields) && selectedApp.customFields.length > 0 && (
+                      <div className="p-4 bg-muted/30 rounded-2xl border border-border space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5 border-b border-border/60 pb-2">
+                          <FileText size={13} /> Additional Dynamic Form Fields
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          {selectedApp.customFields.map((cf, idx) => {
+                            const valStr = Array.isArray(cf.value)
+                              ? cf.value.join(', ')
+                              : typeof cf.value === 'object' && cf.value !== null
+                              ? cf.value.fileName || cf.value.name || 'Uploaded File'
+                              : String(cf.value ?? '');
+                            const dataUrl =
+                              typeof cf.value === 'string' && cf.value.startsWith('data:')
+                                ? cf.value
+                                : typeof cf.value === 'object' && cf.value?.dataUrl
+                                ? String(cf.value.dataUrl)
+                                : '';
+                            return (
+                              <div key={`${cf.fieldId || idx}`} className="p-3 rounded-xl bg-card border border-border space-y-1">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                                  {cf.sectionTitle ? `${cf.sectionTitle} · ` : ''}{cf.label || cf.fieldId}
+                                </p>
+                                {dataUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setViewingDoc({
+                                        title: `${cf.label || 'Attachment'} - ${selectedApp.name}`,
+                                        docUrl: dataUrl,
+                                      })
+                                    }
+                                    className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-xs font-bold"
+                                  >
+                                    <Eye size={12} /> View Uploaded File
+                                  </button>
+                                ) : (
+                                  <p className="font-semibold text-foreground break-words">
+                                    {valStr || '—'}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Modal Footer with Direct Flow Accept / Reject */}

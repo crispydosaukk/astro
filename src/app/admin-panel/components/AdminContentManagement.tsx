@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 
 const contentTabs = [
   { id: 'tab-hero', label: 'Hero Section', icon: LayoutTemplate },
+  { id: 'tab-welcome-popup', label: 'Popup Invite Banner', icon: Sparkles },
   { id: 'tab-services', label: 'Ashta-Digbandhan Remedies', icon: Sparkles },
   { id: 'tab-core-services', label: 'Vedic Services & Guides', icon: LayoutTemplate },
   { id: 'tab-panchang', label: 'Daily Panchang Data', icon: Sparkles },
@@ -154,6 +155,14 @@ export default function AdminContentManagement() {
       return;
     }
     setContent({ ...content, services: { ...content.services, items: newItems } });
+  };
+
+  const handleWelcomePopupChange = (field: string, val: any) => {
+    const current = content.welcomePopup || defaultHomepageContent.welcomePopup!;
+    setContent({
+      ...content,
+      welcomePopup: { ...current, [field]: val },
+    });
   };
 
   if (loading) {
@@ -303,6 +312,143 @@ export default function AdminContentManagement() {
               </div>
 
               <div className="border-t border-border pt-8 space-y-6">
+                <div className="flex items-center justify-between gap-4 flex-wrap">
+                  <h3 className="text-sm font-bold text-accent uppercase tracking-wider">
+                    Mobile App Download Buttons (Android &amp; iOS)
+                  </h3>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={content.hero.showDownloadButtons !== false}
+                      onChange={(e) =>
+                        setContent({
+                          ...content,
+                          hero: { ...content.hero, showDownloadButtons: e.target.checked },
+                        })
+                      }
+                      className="rounded border-border text-accent focus:ring-accent"
+                    />
+                    Show Download Buttons in Hero
+                  </label>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-foreground">
+                    Download Heading (e.g., 📲 DOWNLOAD ASTROPARIHAR)
+                  </label>
+                  <input
+                    type="text"
+                    value={content.hero.downloadHeading ?? defaultHomepageContent.hero.downloadHeading ?? ''}
+                    onChange={(e) =>
+                      setContent({
+                        ...content,
+                        hero: { ...content.hero, downloadHeading: e.target.value },
+                      })
+                    }
+                    className="w-full px-4 py-2 rounded-xl bg-background border border-border text-foreground focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all"
+                  />
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-6">
+                  <div className="p-4 rounded-xl border border-border bg-background space-y-3">
+                    <div className="text-xs font-bold text-accent uppercase">iOS App Store Button</div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">Top Label</label>
+                        <input
+                          type="text"
+                          value={content.hero.iosTopText ?? defaultHomepageContent.hero.iosTopText ?? ''}
+                          onChange={(e) =>
+                            setContent({
+                              ...content,
+                              hero: { ...content.hero, iosTopText: e.target.value },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-card border border-border text-foreground text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">Store Title</label>
+                        <input
+                          type="text"
+                          value={content.hero.iosTitle ?? defaultHomepageContent.hero.iosTitle ?? ''}
+                          onChange={(e) =>
+                            setContent({
+                              ...content,
+                              hero: { ...content.hero, iosTitle: e.target.value },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-card border border-border text-foreground text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">App Store Link</label>
+                      <input
+                        type="url"
+                        value={content.hero.iosUrl ?? defaultHomepageContent.hero.iosUrl ?? ''}
+                        onChange={(e) =>
+                          setContent({
+                            ...content,
+                            hero: { ...content.hero, iosUrl: e.target.value },
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-card border border-border text-foreground text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-border bg-background space-y-3">
+                    <div className="text-xs font-bold text-accent uppercase">Android Google Play Button</div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">Top Label</label>
+                        <input
+                          type="text"
+                          value={content.hero.androidTopText ?? defaultHomepageContent.hero.androidTopText ?? ''}
+                          onChange={(e) =>
+                            setContent({
+                              ...content,
+                              hero: { ...content.hero, androidTopText: e.target.value },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-card border border-border text-foreground text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">Store Title</label>
+                        <input
+                          type="text"
+                          value={content.hero.androidTitle ?? defaultHomepageContent.hero.androidTitle ?? ''}
+                          onChange={(e) =>
+                            setContent({
+                              ...content,
+                              hero: { ...content.hero, androidTitle: e.target.value },
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-card border border-border text-foreground text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">Google Play Link</label>
+                      <input
+                        type="url"
+                        value={content.hero.androidUrl ?? defaultHomepageContent.hero.androidUrl ?? ''}
+                        onChange={(e) =>
+                          setContent({
+                            ...content,
+                            hero: { ...content.hero, androidUrl: e.target.value },
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-card border border-border text-foreground text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-border pt-8 space-y-6">
                 <h3 className="text-sm font-bold text-accent uppercase tracking-wider">
                   Key Statistics
                 </h3>
@@ -340,7 +486,158 @@ export default function AdminContentManagement() {
             </div>
           )}
 
+          {activeTab === 'tab-welcome-popup' && (() => {
+            const wp = content.welcomePopup || defaultHomepageContent.welcomePopup!;
+            return (
+              <div className="bg-card p-6 md:p-8 rounded-2xl border border-border shadow-sm space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-accent uppercase tracking-wider">
+                      Website Invitation Popup Banner (Desktop &amp; Mobile)
+                    </h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Displays the transparent-logo Ashtadigbandhana invitation card on homepage visit.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={wp.enabled !== false}
+                        onChange={(e) => handleWelcomePopupChange('enabled', e.target.checked)}
+                        className="rounded border-border text-accent"
+                      />
+                      Popup Enabled
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={wp.showWheel !== false}
+                        onChange={(e) => handleWelcomePopupChange('showWheel', e.target.checked)}
+                        className="rounded border-border text-accent"
+                      />
+                      Show 8-Remedy Wheel
+                    </label>
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-3 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Top Pill Badge</label>
+                    <input
+                      type="text"
+                      value={wp.badge}
+                      onChange={(e) => handleWelcomePopupChange('badge', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Heading Line 1</label>
+                    <input
+                      type="text"
+                      value={wp.titleTop}
+                      onChange={(e) => handleWelcomePopupChange('titleTop', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Gold Brand Title</label>
+                    <input
+                      type="text"
+                      value={wp.titleBrand}
+                      onChange={(e) => handleWelcomePopupChange('titleBrand', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">Main Quote</label>
+                  <textarea
+                    rows={2}
+                    value={wp.quote}
+                    onChange={(e) => handleWelcomePopupChange('quote', e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm resize-none"
+                  />
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Subtext Line 1</label>
+                    <input
+                      type="text"
+                      value={wp.subtextLine1}
+                      onChange={(e) => handleWelcomePopupChange('subtextLine1', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Subtext Line 2</label>
+                    <input
+                      type="text"
+                      value={wp.subtextLine2}
+                      onChange={(e) => handleWelcomePopupChange('subtextLine2', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-3 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Website URL Pill</label>
+                    <input
+                      type="text"
+                      value={wp.websiteUrl}
+                      onChange={(e) => handleWelcomePopupChange('websiteUrl', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Gift Card Title</label>
+                    <input
+                      type="text"
+                      value={wp.offerTitle}
+                      onChange={(e) => handleWelcomePopupChange('offerTitle', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Gift Card Subtitle</label>
+                    <input
+                      type="text"
+                      value={wp.offerSubtitle}
+                      onChange={(e) => handleWelcomePopupChange('offerSubtitle', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-4 pt-2 border-t border-border">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">iOS App Store Link</label>
+                    <input
+                      type="url"
+                      value={wp.iosUrl}
+                      onChange={(e) => handleWelcomePopupChange('iosUrl', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">Android Google Play Link</label>
+                    <input
+                      type="url"
+                      value={wp.androidUrl}
+                      onChange={(e) => handleWelcomePopupChange('androidUrl', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {activeTab !== 'tab-hero' &&
+            activeTab !== 'tab-welcome-popup' &&
             activeTab !== 'tab-services' &&
             activeTab !== 'tab-service-pages' &&
             activeTab !== 'tab-mahadasha-guides' && (

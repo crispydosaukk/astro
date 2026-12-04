@@ -27,6 +27,9 @@ export interface Candidate {
   businessName: string;
   location: string;
   specialisations: string[];
+  strongestAreas?: string[];
+  strongestArea?: string;
+  strongestConsultationArea?: string[] | string;
   aiScore: number;
   theoryScore?: number;
   chartCaseScore?: number;
@@ -98,6 +101,7 @@ export interface ResolvedCandidateContact {
   website: string | null;
   profileSummary: string;
   learningBackground?: string;
+  strongestAreas?: string[];
   idProofType?: string;
   idProofNumber?: string;
   idProofDocument?: string;
@@ -206,6 +210,18 @@ export function resolveCandidateContact(candidate: Candidate): ResolvedCandidate
     : defaultHistory;
 
   const appData = candidate.applicationData || {};
+  const rawAreas =
+    candidate.strongestAreas ??
+    candidate.strongestConsultationArea ??
+    candidate.strongestArea ??
+    appData.strongestAreas ??
+    appData.strongestConsultationArea ??
+    appData.strongestArea;
+  const strongestAreas: string[] = Array.isArray(rawAreas)
+    ? rawAreas.map((v: any) => String(v || '').trim()).filter(Boolean)
+    : typeof rawAreas === 'string' && rawAreas.trim()
+    ? rawAreas.split(',').map((s: string) => s.trim()).filter(Boolean)
+    : [];
   const chartCaseAnalysis = candidate.chartCaseAnalysis || appData.chartCaseAnalysis || '';
   const chartRemedy = candidate.chartRemedy || appData.chartRemedy || '';
   const chartEvaluation = candidate.chartEvaluation || appData.chartEvaluation || null;
@@ -235,6 +251,7 @@ export function resolveCandidateContact(candidate: Candidate): ResolvedCandidate
     website,
     profileSummary,
     learningBackground: candidate.learningBackground || appData.learningBackground,
+    strongestAreas,
     idProofType: candidate.idProofType || appData.idProofType,
     idProofNumber: candidate.idProofNumber || appData.idProofNumber,
     idProofDocument: candidate.idProofDocument || appData.idProofDocument,

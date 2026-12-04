@@ -4,6 +4,9 @@ import {
   calculateBirthChartData,
   formatChartSummaryForAI,
   analyzeInquiryEvidence,
+  generatePersonalAstrologyProfile,
+  generateYearComparison,
+  generateInteractiveTimeline,
 } from '@/lib/vedicAstrologyEngine';
 import {
   generate48DayRemedyProtocol,
@@ -72,6 +75,33 @@ const QUICK_PROMPTS_BY_LANG: Record<string, string[]> = {
 };
 
 export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
+  const dob = sp.get('dob');
+  let profile: any = null;
+  let yearComparison: any[] = [];
+  let timeline: any[] = [];
+
+  if (dob) {
+    try {
+      const chart = calculateBirthChartData(
+        dob,
+        sp.get('tob') || '12:00 PM',
+        sp.get('pob') || 'New Delhi, India',
+        sp.get('lat') || '28.6139',
+        sp.get('lon') || '77.2090',
+        sp.get('name') || 'Devotee',
+        sp.get('gender') || 'Male'
+      );
+      if (chart) {
+        profile = generatePersonalAstrologyProfile(chart);
+        yearComparison = generateYearComparison(chart, new Date().getFullYear(), 4);
+        timeline = generateInteractiveTimeline(chart);
+      }
+    } catch (err) {
+      console.warn('Error computing GET insights in app-dynamic ai-chat route:', err);
+    }
+  }
+
   return NextResponse.json({
     success: true,
     availableModels: [
@@ -87,6 +117,7 @@ export async function GET(req: NextRequest) {
       { code: 'English', label: 'English', short: 'Eng' },
     ],
     quickPrompts: QUICK_PROMPTS_BY_LANG,
+    ...(profile ? { profile, yearComparison, timeline } : {}),
   }, { headers: corsHeaders });
 }
 
@@ -206,6 +237,9 @@ export async function POST(req: NextRequest) {
 
     let chart: any = null;
     let evidence: any = null;
+    let profile: any = null;
+    let yearComparison: any[] = [];
+    let timeline: any[] = [];
     try {
       chart = calculateBirthChartData(
         birthInfo.dob,
@@ -218,9 +252,21 @@ export async function POST(req: NextRequest) {
       );
       if (chart) {
         evidence = analyzeInquiryEvidence(chart, latestUserMessage);
+        profile = generatePersonalAstrologyProfile(chart);
+        yearComparison = generateYearComparison(chart, new Date().getFullYear(), 4);
+        timeline = generateInteractiveTimeline(chart);
       }
     } catch (err) {
       console.warn('Error computing birth chart in ai-chat route:', err);
+    }
+
+    if (body?.mode === 'insights') {
+      return NextResponse.json({
+        success: true,
+        profile,
+        yearComparison,
+        timeline,
+      }, { headers: corsHeaders });
     }
 
     // 3. 48-Day Remedy Protocol
@@ -416,6 +462,9 @@ CRITICAL INSTRUCTION: Provide authoritative astrological insights and remedies (
       modelUsed,
       language,
       astrologer: matchedAstrologer,
+      profile,
+      yearComparison,
+      timeline,
     }, { headers: corsHeaders });
   } catch (err: any) {
     console.error('Error in unified ai-chat route:', err);

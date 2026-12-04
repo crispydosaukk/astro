@@ -886,7 +886,7 @@ export async function sendDynamicNotification(
       const converted = await exchangeApnsTokenForFcm(t.nativeToken);
       if (converted) {
         fcmTokens.add(converted);
-        writeDoc(PUSH_TOKENS_COLLECTION, t.id, { nativeToken: converted }, true).catch(() => {});
+        writeDoc(PUSH_TOKENS_COLLECTION, t.id, { nativeToken: converted }, true).catch(() => { });
       }
     }
   }
@@ -904,7 +904,7 @@ export async function sendDynamicNotification(
       const converted = await exchangeApnsTokenForFcm(u.fcmToken);
       if (converted) {
         fcmTokens.add(converted);
-        writeDoc(USERS_COLLECTION, uid, { fcmToken: converted }, true).catch(() => {});
+        writeDoc(USERS_COLLECTION, uid, { fcmToken: converted }, true).catch(() => { });
       }
     }
   }
@@ -917,35 +917,35 @@ export async function sendDynamicNotification(
   const [expoRes, fcmRes] = await Promise.all([
     expoList.length > 0
       ? dispatchExpoPush(expoList, {
-          id,
-          title: notification.title,
-          subtitle: notification.subtitle,
-          body: notification.body,
-          ctaText: notification.ctaText,
-          category: notification.category,
-          actionRoute: notification.actionRoute,
-          imageUrl: notification.imageUrl,
-          priority,
-        })
+        id,
+        title: notification.title,
+        subtitle: notification.subtitle,
+        body: notification.body,
+        ctaText: notification.ctaText,
+        category: notification.category,
+        actionRoute: notification.actionRoute,
+        imageUrl: notification.imageUrl,
+        priority,
+      })
       : Promise.resolve({ delivered: 0, failed: 0, invalidTokens: [] as string[] }),
     fcmList.length > 0
       ? dispatchFcmPush(fcmList, {
-          id,
-          title: notification.title,
-          subtitle: notification.subtitle,
-          body: notification.body,
-          ctaText: notification.ctaText,
-          category: notification.category,
-          actionRoute: notification.actionRoute,
-          imageUrl: notification.imageUrl,
-          priority,
-        })
+        id,
+        title: notification.title,
+        subtitle: notification.subtitle,
+        body: notification.body,
+        ctaText: notification.ctaText,
+        category: notification.category,
+        actionRoute: notification.actionRoute,
+        imageUrl: notification.imageUrl,
+        priority,
+      })
       : Promise.resolve({
-          delivered: 0,
-          failed: 0,
-          invalidTokens: [] as string[],
-          errorDetail: undefined as string | undefined,
-        }),
+        delivered: 0,
+        failed: 0,
+        invalidTokens: [] as string[],
+        errorDetail: undefined as string | undefined,
+      }),
   ]);
 
   // Deactivate stale Expo tokens
@@ -953,7 +953,7 @@ export async function sendDynamicNotification(
     const invalidSet = new Set(expoRes.invalidTokens);
     for (const t of tokenDocs) {
       if (t.expoPushToken && invalidSet.has(t.expoPushToken)) {
-        await writeDoc(PUSH_TOKENS_COLLECTION, t.id, { active: false }, true).catch(() => {});
+        await writeDoc(PUSH_TOKENS_COLLECTION, t.id, { active: false }, true).catch(() => { });
       }
     }
   }
@@ -963,13 +963,13 @@ export async function sendDynamicNotification(
     const invalidFcmSet = new Set(fcmRes.invalidTokens);
     for (const t of tokenDocs) {
       if (t.nativeToken && invalidFcmSet.has(t.nativeToken)) {
-        await writeDoc(PUSH_TOKENS_COLLECTION, t.id, { active: false, staleReason: 'NotRegistered' }, true).catch(() => {});
+        await writeDoc(PUSH_TOKENS_COLLECTION, t.id, { active: false, staleReason: 'NotRegistered' }, true).catch(() => { });
       }
     }
     for (const u of userDocs) {
       const uid = String(u.id || u.uid || '');
       if (uid && u.fcmToken && invalidFcmSet.has(u.fcmToken)) {
-        await writeDoc(USERS_COLLECTION, uid, { fcmToken: '' }, true).catch(() => {});
+        await writeDoc(USERS_COLLECTION, uid, { fcmToken: '' }, true).catch(() => { });
       }
     }
   }

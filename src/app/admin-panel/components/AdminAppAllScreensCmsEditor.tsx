@@ -24,6 +24,7 @@ import {
   mergeRemediesCatalog,
   RemediesCatalogData,
 } from '@/lib/remediesCatalogDefaults';
+import AdminAstrologerFormBuilder from './AdminAstrologerFormBuilder';
 
 type EditorTargetKey = AppScreensCmsSectionKey | 'remediesCatalog';
 
@@ -36,6 +37,7 @@ interface SectionMeta {
 
 const SECTION_META: SectionMeta[] = [
   // Launch, Nav & Auth
+  { key: 'appUpdate', label: 'App Update & Store Check', group: 'Launch & Navigation', description: 'Live Play Store / App Store update check, minimum supported version, force update toggle & release notes.' },
   { key: 'navigation', label: 'Bottom Tab Bar (5 Tabs)', group: 'Launch & Navigation', description: 'Bottom tab labels & Material icon names across the app.' },
   { key: 'splash', label: 'Splash Screen', group: 'Launch & Navigation', description: 'Wheel/emblem/logo URLs, splash duration & optional tagline.' },
   { key: 'onboarding', label: 'Onboarding Buttons & Links', group: 'Launch & Navigation', description: 'Continue, Get Started, and Sign In footer link text.' },
@@ -70,7 +72,7 @@ const SECTION_META: SectionMeta[] = [
 
   // Astrologer Partner Portal
   { key: 'astrologerLogin', label: 'Astrologer Portal Login', group: 'Astrologer Portal', description: 'Login steps, OTP text, all 4 status banners (Not Found/Pending/Rejected/Suspended) & welcome dialog.' },
-  { key: 'astrologerApply', label: 'Astrologer 5-Step Apply', group: 'Astrologer Portal', description: 'Phone codes, strongest areas, specialisations, languages, doc categories & proctor copy.' },
+  { key: 'astrologerApply', label: 'Astrologer Onboarding Form', group: 'Astrologer Portal', description: '100% dynamic sections, add/delete/reorder fields, mandatory/optional toggles, dropdowns & confirmation texts for Web & App.' },
   { key: 'astrologerDashboard', label: 'Astrologer Dashboard', group: 'Astrologer Portal', description: 'Tabs, skill options, probation/directory labels, modals & blocked account notices.' },
 
   // Micro-Labels across existing CMS screens
@@ -627,6 +629,12 @@ export default function AdminAppAllScreensCmsEditor() {
                 className="w-full p-4 rounded-xl bg-background border border-border font-mono text-xs text-foreground leading-relaxed focus:outline-none focus:ring-2 focus:ring-accent/30"
               />
             </div>
+          ) : activeKey === 'astrologerApply' ? (
+            <AdminAstrologerFormBuilder
+              value={currentSectionData}
+              onChange={setCurrentSectionData}
+              searchTerm={fieldSearch}
+            />
           ) : (
             <DynamicValueEditor
               value={currentSectionData}

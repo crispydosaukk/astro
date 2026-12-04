@@ -8,6 +8,7 @@ import FeaturedAIAstrologers from './FeaturedAIAstrologers';
 import FeaturedAstrologers from './FeaturedAstrologers';
 import TestimonialsSection from './TestimonialsSection';
 import LandingFooter from './LandingFooter';
+import WelcomeInvitePopup from '@/components/WelcomeInvitePopup';
 import {
   HomepageContent,
   defaultHomepageContent,
@@ -44,6 +45,7 @@ export default function LandingPageView({ initialContent }: LandingPageViewProps
 
   return (
     <div className="min-h-screen bg-background dark">
+      <WelcomeInvitePopup config={content.welcomePopup} />
       <Navbar />
       <HeroSection content={content.hero} />
       <RemediesSection content={content.services} />

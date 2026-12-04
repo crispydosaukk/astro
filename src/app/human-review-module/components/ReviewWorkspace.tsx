@@ -12,6 +12,7 @@ export interface ReviewCandidate {
   name: string;
   location: string;
   specialisations: string[];
+  strongestAreas?: string[];
   aiScore: number;
   appId: string;
   status: string;
@@ -93,11 +94,25 @@ function mapCandidateToReview(c: Candidate, index: number): ReviewCandidate {
   const priority: 'high' | 'medium' | 'low' = overall >= 90 ? 'high' : overall >= 75 ? 'medium' : 'low';
   const assigned = index % 3 === 0 ? 'Priya Nair' : index % 3 === 1 ? 'Suresh Menon' : null;
 
+  const rawAreas =
+    (c as any).strongestAreas ??
+    (c as any).strongestConsultationArea ??
+    (c as any).strongestArea ??
+    appData.strongestAreas ??
+    appData.strongestConsultationArea ??
+    appData.strongestArea;
+  const strongestAreas: string[] = Array.isArray(rawAreas)
+    ? rawAreas.map((v: any) => String(v || '').trim()).filter(Boolean)
+    : typeof rawAreas === 'string' && rawAreas.trim()
+    ? rawAreas.split(',').map((s: string) => s.trim()).filter(Boolean)
+    : [];
+
   return {
     id: c.id,
     name: c.name,
     location: c.location,
     specialisations: c.specialisations && c.specialisations.length > 0 ? c.specialisations : ['Vedic Jyotish'],
+    strongestAreas,
     aiScore: overall,
     appId: `AP-2026-${c.id.replace(/[^0-9]/g, '').padStart(4, '0').slice(-4) || '0101'}`,
     status: c.applicationStatus || (c.lifecycleStatus === 'probation' ? 'Approved' : 'Human Review'),

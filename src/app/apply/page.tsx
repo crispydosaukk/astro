@@ -72,6 +72,11 @@ import {
 import CountryCodeDropdown from '@/components/ui/CountryCodeDropdown';
 import LanguageDropdown from '@/components/ui/LanguageDropdown';
 import AppLogo from '@/components/ui/AppLogo';
+import {
+  DEFAULT_APP_SCREENS_CMS,
+  type ApplyFormFieldConfig,
+  type ApplyFormSectionConfig,
+} from '@/lib/appScreensCmsConfig';
 
 const getInitialInterviewQuestion = (candidateName: string, lang: string) => {
   const l = (lang || 'en').toLowerCase();
@@ -201,11 +206,24 @@ function CandidateApplyPortal() {
   }, []);
   const [sameAsPhone, setSameAsPhone] = useState(true);
   const [email, setEmail] = useState('');
-  const [location, setLocation] = useState('New Delhi, India');
-  const [specialisations, setSpecialisations] = useState<string[]>(['Vedic Astrology']);
+  const [location, setLocation] = useState('');
+  const [specialisations, setSpecialisations] = useState<string[]>(['Vedic Astrology', 'Prashna']);
   const [otherSpecialisation, setOtherSpecialisation] = useState('');
-  const [strongestConsultationArea, setStrongestConsultationArea] = useState('Vedic Astrology');
-  const [experience, setExperience] = useState('12+ years');
+  const [strongestConsultationAreas, setStrongestConsultationAreas] = useState<string[]>([]);
+  const [remedyAreaOptions, setRemedyAreaOptions] = useState<Array<{ name: string; direction?: string }>>([
+    { name: 'Mantra Shakti (मन्त्र शक्ति)', direction: 'North' },
+    { name: 'Yantra (यन्त्र)', direction: 'North-East' },
+    { name: 'Homa (होम / हवन)', direction: 'East' },
+    { name: 'Devata Upasana (देवता उपासना)', direction: 'South-East' },
+    { name: 'Ratna / Gemstones (रत्न)', direction: 'South' },
+    { name: 'Rudraksha (रुद्राक्ष)', direction: 'South-West' },
+    { name: 'Vastu (वास्तु)', direction: 'West' },
+    { name: 'Dāna & Seva (दान एवं सेवा)', direction: 'North-West' },
+  ]);
+  const [areaOpen, setAreaOpen] = useState(false);
+  const [areaPos, setAreaPos] = useState<React.CSSProperties>({});
+  const areaRef = useRef<HTMLButtonElement>(null);
+  const [experience, setExperience] = useState('');
   const [bio, setBio] = useState('');
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>(['Hindi', 'English']);
   const [otherLanguage, setOtherLanguage] = useState('');
@@ -219,6 +237,64 @@ function CandidateApplyPortal() {
   // Learning Background & Certification
   const [learningBackground, setLearningBackground] = useState('');
   const [courseDetails, setCourseDetails] = useState('');
+
+  // 100% Dynamic Form CMS Config + Custom Field Values
+  const [cmsApply, setCmsApply] = useState(DEFAULT_APP_SCREENS_CMS.astrologerApply);
+  const [customValues, setCustomValues] = useState<Record<string, any>>({});
+  const [uploadingCustomFieldId, setUploadingCustomFieldId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    fetch(`/api/app-dynamic/screens-config?section=astrologerApply&_t=${Date.now()}`, {
+      cache: 'no-store',
+    })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!isMounted || !json?.success || !json.data) return;
+        const incoming = json.data;
+        setCmsApply((prev) => ({
+          ...prev,
+          ...incoming,
+          texts: {
+            ...prev.texts,
+            ...(incoming.texts || {}),
+          },
+          formSections: Array.isArray(incoming.formSections)
+            ? incoming.formSections
+            : prev.formSections,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Dynamically fetch the 8 Ashtadigbandhana remedies
+  useEffect(() => {
+    let isMounted = true;
+    fetch(`/api/app-dynamic/services?_t=${Date.now()}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!isMounted || !data?.success || !Array.isArray(data.categories)) return;
+        const remCat = data.categories.find(
+          (c: any) => c.id === 'cat-remedies' || c.category === 'remedies'
+        );
+        if (remCat && Array.isArray(remCat.items) && remCat.items.length > 0) {
+          const activeItems = remCat.items
+            .filter((it: any) => it.active !== false && String(it.name || '').trim())
+            .map((it: any) => ({
+              name: String(it.name).trim(),
+              direction: String(it.direction || '').trim(),
+            }));
+          if (activeItems.length > 0) setRemedyAreaOptions(activeItems);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // Helper for responsive browser image compression before saving (keeps base64 lightweight for Firestore)
   const compressImageFile = (file: File, maxWidth = 1200, quality = 0.75): Promise<string> => {
@@ -432,154 +508,21 @@ function CandidateApplyPortal() {
     }
   }, [currentStep, interviewStartTime]);
 
-  // Proctored Anti-Cheating Event Listeners (Active during Steps 2, 3, 4)
+  // [DISABLED] Proctored Anti-Cheating Event Listeners removed to match 1-step direct onboarding (no exams/assignments)
+  /*
   useEffect(() => {
     const isExamStep = currentStep >= 2 && currentStep <= 4;
     if (!isExamStep || isDisqualified) return;
+  }, [currentStep, isDisqualified]);
+  */
 
-    // 1. Visibility Change Listener (Tab switch, minimize window)
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        recordViolation(
-          'Tab / Window Switch',
-          'Candidate navigated away from the exam tab, switched browser tabs, or minimized the window.'
-        );
-      }
-    };
-
-    // 2. Window Blur Listener (Loss of active browser focus / opening external apps)
-    const handleWindowBlur = () => {
-      recordViolation(
-        'Window Focus Lost',
-        'Candidate switched to a secondary program, external chat, or external monitor.'
-      );
-    };
-
-    // 3. Prevent Copy, Paste, Cut
-    const handleClipboardEvent = (e: ClipboardEvent) => {
-      e.preventDefault();
-      showToast('⚠️ Copy, Paste, and Cut are strictly disabled during this proctored assessment.');
-    };
-
-    // 4. Prevent Right-Click Context Menu
-    const handleContextMenu = (e: MouseEvent) => {
-      e.preventDefault();
-      showToast('⚠️ Right-click context menu is locked during the assessment.');
-    };
-
-    // 5. Prevent Keyboard Shortcuts & DevTools (F12, Ctrl+Shift+I/J/C, Ctrl+U, Ctrl+C/V/X/S/P)
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Devtools: F12
-      if (e.key === 'F12') {
-        e.preventDefault();
-        e.stopPropagation();
-        showToast('⚠️ Developer Inspection Tools (F12) are strictly prohibited.');
-        return;
-      }
-
-      // Devtools: Ctrl+Shift+I / Ctrl+Shift+J / Ctrl+Shift+C
-      if (e.ctrlKey && e.shiftKey && ['I', 'i', 'J', 'j', 'C', 'c'].includes(e.key)) {
-        e.preventDefault();
-        e.stopPropagation();
-        showToast('⚠️ Developer Console is blocked.');
-        return;
-      }
-
-      // View Source: Ctrl+U
-      if (e.ctrlKey && (e.key === 'u' || e.key === 'U')) {
-        e.preventDefault();
-        e.stopPropagation();
-        showToast('⚠️ Viewing page source is disabled.');
-        return;
-      }
-
-      // Copy / Paste / Cut / Print / Save Shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+P, Ctrl+S)
-      // Note: allow Ctrl+Enter for sending interview answer
-      if (e.ctrlKey && ['c', 'C', 'v', 'V', 'x', 'X', 'p', 'P', 's', 'S'].includes(e.key)) {
-        e.preventDefault();
-        e.stopPropagation();
-        showToast('⚠️ Clipboard shortcuts and Print/Save commands are locked during test.');
-        return;
-      }
-    };
-
-    // 6. Fullscreen Change Tracker
-    const handleFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleWindowBlur);
-    document.addEventListener('copy', handleClipboardEvent);
-    document.addEventListener('paste', handleClipboardEvent);
-    document.addEventListener('cut', handleClipboardEvent);
-    document.addEventListener('contextmenu', handleContextMenu);
-    window.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleWindowBlur);
-      document.removeEventListener('copy', handleClipboardEvent);
-      document.removeEventListener('paste', handleClipboardEvent);
-      document.removeEventListener('cut', handleClipboardEvent);
-      document.removeEventListener('contextmenu', handleContextMenu);
-      window.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, [currentStep, isDisqualified, candidateId, name, phone, email, location, specialisations, experience, proctorLogs]);
-
-  // Load Assessment Settings (Custom Questions / AI Mode Toggle & Cases) from Backend
+  // [DISABLED] Assessment Settings loader removed (no exams/assignments needed for 1-step onboarding)
+  /*
   useEffect(() => {
-    const loadAssessmentSettings = async () => {
-      try {
-        const res = await fetch('/api/settings/assessment');
-        const data = await res.json();
-        if (data.success && data.config) {
-          const cfg = data.config;
-          const pool = Array.isArray(cfg.customQuestions) && cfg.customQuestions.length > 0 
-            ? cfg.customQuestions 
-            : THEORY_QUESTIONS;
-          setCustomQuestionPool(pool);
-
-          const qCount = Number(cfg.questionCount) || 15;
-          setQuestionCount(qCount);
-
-          if (cfg.passingThreshold) setPassingThreshold(Number(cfg.passingThreshold));
-          if (cfg.theoryWeight) setTheoryWeight(Number(cfg.theoryWeight));
-          if (cfg.chartCaseWeight) setChartWeight(Number(cfg.chartCaseWeight));
-          if (cfg.aiInterviewWeight) setInterviewWeight(Number(cfg.aiInterviewWeight));
-
-          if (cfg.useCustomChartCases !== undefined) {
-            setUseCustomChartCases(Boolean(cfg.useCustomChartCases));
-          }
-
-          if (cfg.useCustomChartCases && Array.isArray(cfg.customChartCases) && cfg.customChartCases.length > 0) {
-            const activeCases = cfg.customChartCases.filter((c: any) => c.enabled !== false && c.isActive !== false);
-            const casesToUse = activeCases.length > 0 ? activeCases : cfg.customChartCases;
-            setCustomChartCasesList(casesToUse);
-            setCustomChartCase(casesToUse[0]);
-          } else if (cfg.useCustomChartCases === false) {
-            fetchAiChartCase();
-          }
-
-          const activeQuestions = pool.filter((q: any) => q.enabled !== false && q.isActive !== false);
-          const effectivePool = activeQuestions.length > 0 ? activeQuestions : pool;
-
-          if (cfg.useCustomQuestions) {
-            setIsCuratedMode(true);
-            setQuestionsList(effectivePool.slice(0, qCount));
-          } else {
-            setIsCuratedMode(false);
-            fetchQuestions(qCount, false, specialisations[0] || 'Vedic Jyotish');
-          }
-        }
-      } catch (err) {
-        console.warn('Could not load assessment config, using defaults:', err);
-      }
-    };
+    const loadAssessmentSettings = async () => {};
     loadAssessmentSettings();
   }, []);
+  */
 
   // Fetch Dynamic AI Kundali Chart Case
   const fetchAiChartCase = async (langOverride?: string) => {
@@ -665,22 +608,6 @@ function CandidateApplyPortal() {
 
   const handleLanguageChange = (newLang: SupportedLanguage) => {
     setAssessmentLanguage(newLang);
-
-    // If candidate has not answered yet or is at initial question, update the interview greeting to chosen language
-    const userAnswers = conversationHistory.filter(m => m.role === 'user');
-    if (userAnswers.length === 0) {
-      setConversationHistory([getInitialInterviewQuestion(name, newLang)]);
-    }
-
-    // If AI dynamic questions mode is active, reload questions in the selected language
-    if (!isCuratedMode) {
-      fetchQuestions(questionCount, false, specialisations[0] || 'Vedic Jyotish', newLang);
-    }
-
-    // If on Step 3 or AI chart case, reload chart case in the selected language
-    if (!useCustomChartCases || customChartCase?.isAiGenerated) {
-      fetchAiChartCase(newLang);
-    }
   };
 
   const handleRegenerateAiQuestions = () => {
@@ -909,48 +836,268 @@ function CandidateApplyPortal() {
     setOtherDocuments(prev => prev.filter(d => d.id !== id));
   };
 
-  // Step 1: Validation
-  const handleProfileSubmit = (e: React.FormEvent) => {
+  // Direct 1-Step Validation & Submission (matching mobile app: no exams/assignments)
+  const submitDirectApplication = async () => {
+    setIsSubmittingFinal(true);
+    try {
+      const finalPhone = phone.trim().startsWith('+') ? phone.trim() : `${phoneCountryCode} ${phone.trim()}`.trim();
+      const finalWhatsapp = sameAsPhone
+        ? finalPhone
+        : (whatsapp.trim().startsWith('+') ? whatsapp.trim() : `${whatsappCountryCode} ${whatsapp.trim()}`.trim());
+
+      const finalSpecialisations = [
+        ...specialisations.filter(s => s !== 'Other'),
+        ...(specialisations.includes('Other') && otherSpecialisation.trim() ? [otherSpecialisation.trim()] : [])
+      ];
+      const finalLanguages = [
+        ...selectedLanguages,
+        ...(otherLanguage.trim() ? [otherLanguage.trim()] : [])
+      ];
+
+      const activeSections = (cmsApply.formSections || []).filter((s) => s.enabled !== false);
+      const customFieldsPayload: Array<{
+        fieldId: string;
+        sectionId: string;
+        sectionTitle: string;
+        label: string;
+        type: string;
+        value: any;
+      }> = [];
+      const canonicalIds = new Set([
+        'name',
+        'email',
+        'phone',
+        'whatsapp',
+        'learningBackground',
+        'courseDetails',
+        'aadhaar',
+        'pan',
+        'otherDocuments',
+        'specialisations',
+        'strongestAreas',
+        'experience',
+        'location',
+        'languages',
+        'bio',
+      ]);
+      activeSections.forEach((sec) => {
+        (sec.fields || []).forEach((f) => {
+          if (f.enabled === false || canonicalIds.has(f.id)) return;
+          const val = customValues[f.id];
+          if (val !== undefined && val !== '' && (!Array.isArray(val) || val.length > 0)) {
+            customFieldsPayload.push({
+              fieldId: f.id,
+              sectionId: sec.id,
+              sectionTitle: sec.title,
+              label: f.label || f.id,
+              type: f.type,
+              value: val,
+            });
+          }
+        });
+      });
+
+      const payload = {
+        candidateId: candidateId || `ast-${Date.now()}`,
+        name: name.trim(),
+        email: email.trim(),
+        phone: finalPhone,
+        whatsapp: finalWhatsapp,
+        phoneCountryCode,
+        whatsappCountryCode: sameAsPhone ? phoneCountryCode : whatsappCountryCode,
+        location: location.trim(),
+        city: location.trim(),
+        source: source || 'Direct Intake',
+        campaignName: campaignName || '',
+        campaign: campaignName || '',
+        specialisations: finalSpecialisations,
+        specialisation: finalSpecialisations.join(', '),
+        strongestAreas: strongestConsultationAreas,
+        strongestConsultationArea: strongestConsultationAreas,
+        strongestArea: strongestConsultationAreas.join(', '),
+        primarySpecialisation: finalSpecialisations[0] || strongestConsultationAreas[0] || 'Vedic Astrology',
+        experience: experience.trim(),
+        bio: bio.trim(),
+        learningBackground: learningBackground.trim(),
+        qualification: learningBackground.trim(),
+        courseDetails: courseDetails.trim(),
+        certificationTitle: courseDetails.trim(),
+        aadhaarNumber: aadhaarNumber.replace(/\D/g, ''),
+        aadhaarDocument,
+        aadhaarFileName,
+        panNumber: panNumber.trim().toUpperCase(),
+        panDocument,
+        panFileName,
+        idProofType: 'aadhaar',
+        idProofNumber: aadhaarNumber.replace(/\D/g, '') || panNumber.trim().toUpperCase(),
+        idProofDocument: aadhaarDocument || panDocument,
+        otherDocuments,
+        supportingDocuments: otherDocuments,
+        customFields: customFieldsPayload,
+        customFieldMap: customValues,
+        languages: finalLanguages,
+        assessmentLanguage,
+        preferredAssessmentLanguage: assessmentLanguage,
+        directSubmission: true,
+        theoryScore: 0,
+        chartCaseScore: 0,
+        aiInterviewScore: 0,
+        theoryAnswers: {},
+        theoryQuestionsList: [],
+        chartCaseAnalysis: '',
+        chartRemedy: '',
+        conversationHistory: [],
+        interviewDurationSeconds: 0,
+        interviewDurationFormatted: 'N/A',
+        assessmentDurationSeconds: 0,
+        assessmentDurationFormatted: 'N/A',
+        tabViolations: 0,
+        proctorLogs: [],
+        isDisqualified: false,
+      };
+
+      const res = await fetch('/api/candidate/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (data.success) {
+        setApplicationRefId(data.applicationId || payload.candidateId || 'AP-2026-AST');
+        setSubmissionSuccess(true);
+        setCurrentStep(5);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        alert(data.error || 'Unable to submit application. Please check details.');
+      }
+    } catch (err: any) {
+      alert('Error submitting application: ' + err.message);
+    } finally {
+      setIsSubmittingFinal(false);
+    }
+  };
+
+  const stripReqMark = (label: string) => label.replace(/\s*\*\s*$/, '').trim();
+
+  // Step 1: 100% Dynamic Schema Validation -> Direct Submit
+  const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim() || !email.trim()) {
-      alert('Please provide your full name, phone number, and email address.');
-      return;
-    }
-    if (specialisations.length === 0) {
-      alert('Please select at least one Primary Specialisation.');
-      return;
-    }
-    if (specialisations.includes('Other') && !otherSpecialisation.trim() && specialisations.length === 1) {
-      alert('Please specify your other specialisation.');
-      return;
-    }
-    if (!learningBackground.trim()) {
-      alert('Please state where you studied astrology (Institute, Gurukul, or Guru Lineage).');
-      return;
+    const activeSections = (cmsApply.formSections || []).filter((s) => s.enabled !== false);
+
+    for (const sec of activeSections) {
+      for (const f of (sec.fields || []).filter((fld) => fld.enabled !== false)) {
+        if (!f.required) continue;
+
+        if (f.id === 'name') {
+          if (!name.trim()) {
+            alert(`Please enter ${f.label || 'Full Name'}.`);
+            return;
+          }
+        } else if (f.id === 'email') {
+          if (!email.trim() || !email.includes('@')) {
+            alert(`Please enter a valid ${f.label || 'Email Address'}.`);
+            return;
+          }
+        } else if (f.id === 'phone') {
+          if (phone.replace(/\D/g, '').length < 10) {
+            alert(`Please enter a valid 10-digit ${f.label || 'Phone Number'}.`);
+            return;
+          }
+        } else if (f.id === 'whatsapp') {
+          if (!sameAsPhone && whatsapp.replace(/\D/g, '').length < 10) {
+            alert(`Please enter a valid 10-digit ${f.label || 'WhatsApp Number'}.`);
+            return;
+          }
+        } else if (f.id === 'learningBackground') {
+          if (!learningBackground.trim()) {
+            alert(`Please enter ${f.label || 'Learning Background'}.`);
+            return;
+          }
+        } else if (f.id === 'courseDetails') {
+          if (!courseDetails.trim()) {
+            alert(`Please enter ${f.label || 'Certification Details'}.`);
+            return;
+          }
+        } else if (f.id === 'aadhaar' || f.type === 'aadhaar_kyc') {
+          if (aadhaarNumber.replace(/\D/g, '').length !== 12 || !aadhaarDocument) {
+            alert(`Please complete ${f.label || 'Aadhaar Card'} number and document upload.`);
+            return;
+          }
+        } else if (f.id === 'pan' || f.type === 'pan_kyc') {
+          if (panNumber.trim().length !== 10 || !panDocument) {
+            alert(`Please complete ${f.label || 'PAN Card'} number and document upload.`);
+            return;
+          }
+        } else if (f.id === 'otherDocuments' || f.type === 'supporting_docs') {
+          if (otherDocuments.length === 0) {
+            alert(`Please attach at least one ${f.label || 'Supporting Document'}.`);
+            return;
+          }
+        } else if (f.id === 'specialisations') {
+          if (specialisations.length === 0) {
+            alert(`Please select ${f.label || 'Primary Specialisation'}.`);
+            return;
+          }
+        } else if (f.id === 'strongestAreas') {
+          if (strongestConsultationAreas.length === 0) {
+            alert(`Please select ${f.label || 'Ashtadigbandhana Area'}.`);
+            return;
+          }
+        } else if (f.id === 'experience') {
+          if (!experience.trim()) {
+            alert(`Please enter ${f.label || 'Experience'}.`);
+            return;
+          }
+        } else if (f.id === 'location') {
+          if (!location.trim()) {
+            alert(`Please enter ${f.label || 'City & State'}.`);
+            return;
+          }
+        } else if (f.id === 'languages') {
+          if (selectedLanguages.length === 0 && !otherLanguage.trim()) {
+            alert(`Please select ${f.label || 'Consultation Languages'}.`);
+            return;
+          }
+        } else if (f.id === 'bio') {
+          if (!bio.trim()) {
+            alert(`Please enter ${f.label || 'Professional Bio'}.`);
+            return;
+          }
+        } else {
+          const val = customValues[f.id];
+          const empty =
+            val === undefined ||
+            val === null ||
+            (typeof val === 'string' && !val.trim()) ||
+            (Array.isArray(val) && val.length === 0);
+          if (empty) {
+            alert(`Please provide ${f.label || f.id}.`);
+            return;
+          }
+        }
+      }
     }
 
-    // MANDATORY KYC VALIDATIONS (Aadhaar & PAN)
-    if (!aadhaarNumber.trim()) {
-      alert('Aadhaar Number is required. Please enter your 12-digit Aadhaar number.');
-      return;
-    }
-    if (!aadhaarDocument) {
-      alert('Aadhaar Card document upload is mandatory for Government KYC identity verification. Please attach your Aadhaar card photo or document.');
-      return;
-    }
-    if (!panNumber.trim()) {
-      alert('PAN Card Number is required. Please enter your 10-character PAN number.');
-      return;
-    }
-    if (!panDocument) {
-      alert('PAN Card document upload is mandatory for regulatory compliance & payments. Please attach your PAN card photo or document.');
-      return;
-    }
+    await submitDirectApplication();
+  };
 
-    const resolvedSpec = strongestConsultationArea || (specialisations[0] === 'Other' ? otherSpecialisation.trim() : specialisations[0]) || 'Vedic Astrology';
-    fetchQuestions(questionCount, isCuratedMode, resolvedSpec, assessmentLanguage);
-    setCurrentStep(2);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const resolveFieldOptions = (field: ApplyFormFieldConfig): string[] => {
+    if (field.optionsSource === 'remedies_api') {
+      return remedyAreaOptions.length > 0
+        ? remedyAreaOptions.map((o) => o.name)
+        : (cmsApply.strongestAreas || []);
+    }
+    if (field.optionsSource === 'strongestAreas') {
+      return cmsApply.strongestAreas || [];
+    }
+    if (field.optionsSource === 'specialisations') {
+      return cmsApply.specialisations || [];
+    }
+    if (field.optionsSource === 'languages') {
+      return cmsApply.consultationLanguages || [];
+    }
+    return field.options || [];
   };
 
   // Step 2: Theory Quiz Grading
@@ -1222,8 +1369,10 @@ function CandidateApplyPortal() {
           ...specialisations.filter(s => s !== 'Other'),
           ...(specialisations.includes('Other') && otherSpecialisation.trim() ? [otherSpecialisation.trim()] : [])
         ],
-        strongestConsultationArea: strongestConsultationArea || (specialisations[0] === 'Other' ? otherSpecialisation.trim() : specialisations[0]) || 'Vedic Astrology',
-        primarySpecialisation: strongestConsultationArea || (specialisations[0] === 'Other' ? otherSpecialisation.trim() : specialisations[0]) || 'Vedic Astrology',
+        strongestAreas: strongestConsultationAreas,
+        strongestConsultationArea: strongestConsultationAreas,
+        strongestArea: strongestConsultationAreas.join(', '),
+        primarySpecialisation: (specialisations[0] === 'Other' ? otherSpecialisation.trim() : specialisations[0]) || strongestConsultationAreas[0] || 'Vedic Astrology',
         experience,
         bio,
         learningBackground,
@@ -1303,13 +1452,13 @@ function CandidateApplyPortal() {
           <AppLogo src="/assets/images/AstroParihar_Logo-1786957316255.webp" size={38} />
           <div>
             <h1 className="font-bold text-sm md:text-base leading-tight text-foreground flex items-center gap-2">
-              {t.portalTitle}
+              {cmsApply.texts?.portalTitle || t.portalTitle}
               <span className="text-3xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 hidden sm:inline-block">
-                {t.portalBadge}
+                {cmsApply.texts?.portalBadge || t.portalBadge}
               </span>
             </h1>
             <p className="text-3xs md:text-2xs text-muted-foreground hidden sm:block">
-              {t.portalSubtitle}
+              {cmsApply.heroSubtitle || cmsApply.texts?.bannerSubtitle || '1-Step Direct Credential Submission & Administrative Approval'}
             </p>
           </div>
         </div>
@@ -1329,15 +1478,15 @@ function CandidateApplyPortal() {
 
           <div className="text-xs text-muted-foreground hidden lg:flex items-center gap-1.5 pl-2 border-l border-border">
             <ShieldCheck size={14} className="text-emerald-600" />
-            <span className="text-2xs">{t.securityEncrypted}</span>
+            <span className="text-2xs">{cmsApply.texts?.securityEncrypted || t.securityEncrypted}</span>
           </div>
         </div>
       </header>
 
       {/* Main Container */}
       <main className="flex-1 max-w-4xl w-full mx-auto p-4 md:p-8 space-y-6">
-        {/* SLEEK, COMPACT APPLICATION & EXAM LANGUAGE BAR */}
-        {!isDisqualified && (
+        {/* SLEEK, COMPACT APPLICATION LANGUAGE BAR */}
+        {currentStep === 1 && (
           <div className="card-elevated p-3 sm:p-4 bg-card border border-primary/30 shadow-xs rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-3 text-center sm:text-left">
               <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold text-base shadow-2xs flex-shrink-0">
@@ -1345,10 +1494,10 @@ function CandidateApplyPortal() {
               </div>
               <div>
                 <h3 className="text-xs sm:text-sm font-bold text-foreground">
-                  {t.langSelectLabel}
+                  {cmsApply.texts?.languageBarTitle || 'Application Language'}
                 </h3>
                 <p className="text-3xs sm:text-2xs text-muted-foreground">
-                  {t.langSelectDesc}
+                  {cmsApply.texts?.languageBarSubtitle || 'Choose your preferred language for the application form'}
                 </p>
               </div>
             </div>
@@ -1363,16 +1512,16 @@ function CandidateApplyPortal() {
             </div>
           </div>
         )}
-        {/* Toast Warning for Clipboard / Shortcuts */}
-        {clipboardToast && (
+        {/* [DISABLED] Proctoring & Malpractice modals/banners commented out (no exams/assignments) */}
+        {false && clipboardToast && (
           <div className="fixed top-16 left-1/2 transform -translate-x-1/2 z-50 bg-red-600 text-white px-4 py-2.5 rounded-xl shadow-xl flex items-center gap-2 text-xs font-bold animate-bounce">
             <ShieldAlert size={16} />
             <span>{clipboardToast}</span>
           </div>
         )}
 
-        {/* Tab Switch Violation Warning Modal (Warnings 1 and 2) */}
-        {showViolationModal && !isDisqualified && (
+        {/* Tab Switch Violation Warning Modal [DISABLED] */}
+        {false && showViolationModal && !isDisqualified && (
           <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
             <div className="bg-card border-2 border-red-500 rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl animate-slide-up">
               <div className="w-14 h-14 rounded-full bg-red-100 dark:bg-red-950/80 border-2 border-red-500 text-red-600 flex items-center justify-center mx-auto">
@@ -1412,8 +1561,8 @@ function CandidateApplyPortal() {
           </div>
         )}
 
-        {/* MALPRACTICE DISQUALIFICATION SCREEN (If 3 violations reached) */}
-        {isDisqualified && (
+        {/* MALPRACTICE DISQUALIFICATION SCREEN [DISABLED] */}
+        {false && isDisqualified && (
           <div className="card-elevated p-8 md:p-12 text-center space-y-6 animate-slide-up border-2 border-red-600 bg-red-50/10">
             <div className="w-18 h-18 rounded-full bg-red-100 dark:bg-red-950/80 border-4 border-red-600 text-red-600 flex items-center justify-center mx-auto shadow-xl">
               <Ban size={40} />
@@ -1466,91 +1615,29 @@ function CandidateApplyPortal() {
           </div>
         )}
 
-        {/* LIVE PROCTORING SECURITY STATUS BAR (Steps 2, 3, 4 only) */}
-        {!isDisqualified && currentStep >= 2 && currentStep <= 4 && (
-          <div className="p-3 rounded-xl border border-red-500/30 bg-red-500/5 backdrop-blur-xs flex items-center justify-between flex-wrap gap-2 animate-fade-in text-xs">
-            <div className="flex items-center gap-2">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
-              </span>
-              <span className="font-extrabold text-red-600 dark:text-red-400 uppercase tracking-wider text-2xs flex items-center gap-1">
-                <Radio size={13} className="animate-pulse" />
-                AI Anti-Cheating Live Proctor Active
-              </span>
-            </div>
-
-            {/* Violation tally */}
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                <span className="text-2xs text-muted-foreground font-semibold">Tab Violations:</span>
-                <span className={`text-2xs font-extrabold px-2 py-0.5 rounded-full border ${
-                  tabViolations === 0
-                    ? 'bg-emerald-100 dark:bg-emerald-950/60 border-emerald-300 text-emerald-800 dark:text-emerald-300'
-                    : tabViolations === 1
-                    ? 'bg-amber-100 dark:bg-amber-950/60 border-amber-300 text-amber-800 dark:text-amber-300'
-                    : 'bg-red-100 dark:bg-red-950/60 border-red-300 text-red-800 dark:text-red-300'
-                }`}>
-                  {tabViolations} / {maxAllowedViolations} Max
-                </span>
-              </div>
-
-              {/* Security badges */}
-              <div className="hidden sm:flex items-center gap-2 text-3xs font-bold text-muted-foreground">
-                <span className="px-2 py-0.5 rounded bg-muted/60 border border-border flex items-center gap-1">
-                  <LockKeyhole size={10} /> No Tab Switch
-                </span>
-                <span className="px-2 py-0.5 rounded bg-muted/60 border border-border flex items-center gap-1">
-                  <EyeOff size={10} /> Copy/Paste Blocked
-                </span>
-              </div>
-
-              {/* Fullscreen Toggle */}
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="btn-secondary text-3xs py-1 px-2.5 flex items-center gap-1 cursor-pointer font-bold"
-                title={isFullscreen ? 'Exit Full Screen' : 'Enter Full Screen Exam Mode'}
-              >
-                <Maximize2 size={11} />
-                <span>{isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}</span>
-              </button>
-            </div>
+        {/* Direct 1-Step Onboarding Application Header (100% Dynamic from Admin CMS) */}
+        <div className="card-elevated p-4 bg-card border-2 border-primary/30 rounded-2xl flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <ShieldCheck size={20} />
           </div>
-        )}
+          <div>
+            <h2 className="text-sm font-extrabold text-foreground">
+              {cmsApply.texts?.bannerTitle || cmsApply.appBarTitle || 'Astrologer Onboarding Application'}
+            </h2>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {cmsApply.texts?.bannerSubtitle || cmsApply.heroSubtitle || '1-Step direct credential submission & administrative approval'}
+            </p>
+          </div>
+        </div>
 
-        {/* Progress Step Indicator */}
+        {/* [DISABLED] Multi-step Assessment Stepper removed to match 1-step mobile onboarding
         {!isDisqualified && (
-          <div className="card-elevated p-4 bg-muted/20 border-border">
-            <div className="flex items-center justify-between gap-2 overflow-x-auto text-xs font-semibold pb-1">
-              {[
-                { step: 1, label: t.step1Title, icon: <User size={13} /> },
-                { step: 2, label: t.step2Title, icon: <BookOpen size={13} /> },
-                { step: 3, label: t.step3Title, icon: <Compass size={13} /> },
-                { step: 4, label: t.step4Title, icon: <Brain size={13} /> },
-                { step: 5, label: t.step5Title, icon: <FileCheck2 size={13} /> },
-              ].map(item => (
-                <div
-                  key={item.step}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
-                    currentStep === item.step
-                      ? 'bg-primary text-primary-foreground font-bold shadow-xs'
-                      : currentStep > item.step
-                      ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
-                      : 'text-muted-foreground opacity-60'
-                  }`}
-                >
-                  {currentStep > item.step ? <CheckCircle2 size={13} className="text-emerald-600" /> : item.icon}
-                  <span>{item.label}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+          <div className="card-elevated p-4 bg-muted/20 border-border"> ... </div>
+        )} */}
 
-        {/* STEP 1: Candidate Profile & Password Setup */}
-        {!isDisqualified && currentStep === 1 && (
-          <form onSubmit={handleProfileSubmit} autoComplete="off" className="card-elevated p-6 md:p-8 space-y-6 animate-slide-up">
+        {/* STEP 1: Candidate Profile, Mandatory KYC Uploads & Practice (Direct Submit) */}
+        {currentStep === 1 && (
+          <form onSubmit={handleProfileSubmit} noValidate autoComplete="off" className="card-elevated p-6 md:p-8 space-y-6 animate-slide-up">
             {/* Chrome Autofill Credential Traps to prevent browser from dumping saved email into phone fields */}
             <input type="text" name="chrome_autofill_trap_user" tabIndex={-1} aria-hidden="true" style={{ position: 'absolute', opacity: 0, height: 0, width: 0, zIndex: -1, pointerEvents: 'none' }} />
             <input type="password" name="chrome_autofill_trap_pass" tabIndex={-1} aria-hidden="true" style={{ position: 'absolute', opacity: 0, height: 0, width: 0, zIndex: -1, pointerEvents: 'none' }} />
@@ -1558,709 +1645,908 @@ function CandidateApplyPortal() {
             <div className="border-b border-border pb-4">
               <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
                 <User size={20} className="text-primary" />
-                {t.step1Title} · {t.portalBadge}
+                {cmsApply.texts?.portalTitle || t.portalTitle} · {cmsApply.texts?.portalBadge || t.portalBadge}
               </h2>
               <p className="text-xs text-muted-foreground mt-1">
-                {t.step1Desc}
+                {cmsApply.texts?.portalSubtitle || t.step1Desc}
               </p>
             </div>
 
-            {/* Section 1: Contact & Personal Details */}
-            <div className="space-y-4">
-              <h3 className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
-                <User size={14} />
-                {t.personalInfoSection}
-              </h3>
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Full Name */}
-                <div>
-                  <label className="label-field text-xs">{t.fullNameLabel}</label>
-                  <input
-                    type="text"
-                    required
-                    name="name"
-                    id="candidate-name"
-                    autoComplete="name"
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    placeholder={t.fullNamePlaceholder}
-                    className="input-field text-sm"
-                  />
-                </div>
+            {(cmsApply.formSections || DEFAULT_APP_SCREENS_CMS.astrologerApply.formSections)
+              .filter((sec) => sec.enabled !== false)
+              .map((section, sIdx) => {
+                const sectionIcon =
+                  section.icon === 'shield' ? (
+                    <ShieldCheck size={15} />
+                  ) : section.icon === 'compass' ? (
+                    <Compass size={15} />
+                  ) : section.icon === 'graduation' ? (
+                    <GraduationCap size={15} />
+                  ) : section.icon === 'award' ? (
+                    <Award size={15} />
+                  ) : section.icon === 'sparkles' ? (
+                    <Sparkles size={15} />
+                  ) : (
+                    <User size={14} />
+                  );
 
-                {/* Email Address */}
-                <div>
-                  <label className="label-field text-xs flex items-center justify-between">
-                    <span>{t.emailLabel}</span>
-                    <span className="text-2xs text-primary font-medium">For Onboarding Confirmation</span>
-                  </label>
-                  <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
-                    <div className="bg-muted/50 px-3 py-2 border-r border-border flex items-center text-muted-foreground">
-                      <Mail size={13} className="text-primary" />
-                    </div>
-                    <input
-                      type="email"
-                      required
-                      name="email"
-                      id="candidate-email"
-                      autoComplete="email"
-                      value={email}
-                      onChange={e => setEmail(e.target.value)}
-                      placeholder="astrologer@example.com"
-                      className="flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground"
-                    />
-                  </div>
-                </div>
+                const activeFields = (section.fields || []).filter((f) => f.enabled !== false);
 
-                {/* Calling Phone Number */}
-                <div>
-                  <label className="label-field text-xs">{t.phoneLabel}</label>
-                  <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
-                    <CountryCodeDropdown
-                      value={phoneCountryCode}
-                      selectedIso={phoneCountryIso}
-                      onChange={(code, iso) => {
-                        setPhoneCountryCode(code);
-                        if (iso) setPhoneCountryIso(iso);
-                        if (sameAsPhone) {
-                          setWhatsappCountryCode(code);
-                          if (iso) setWhatsappCountryIso(iso);
-                        }
-                      }}
-                      icon={<Phone size={12} className="text-primary mr-0.5" />}
-                      ariaLabel="Calling phone country code"
-                    />
-                    <input
-                      type="tel"
-                      required
-                      name="candidate_calling_phone"
-                      id="candidate_calling_phone"
-                      inputMode="tel"
-                      autoComplete="off"
-                      value={phone}
-                      onChange={e => handlePhoneChange(e.target.value)}
-                      placeholder="98765 43210"
-                      className="flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground"
-                    />
-                  </div>
-                </div>
-
-                {/* WhatsApp Number */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="label-field text-xs mb-0">{t.whatsappLabel}</label>
-                    <label className="flex items-center gap-1.5 text-2xs text-muted-foreground cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={sameAsPhone}
-                        onChange={e => {
-                          setSameAsPhone(e.target.checked);
-                          if (e.target.checked) {
-                            setWhatsapp(phone);
-                            setWhatsappCountryCode(phoneCountryCode);
-                            setWhatsappCountryIso(phoneCountryIso);
-                          }
-                        }}
-                        className="rounded border-input text-primary focus:ring-primary h-3 w-3"
-                      />
-                      <span>{t.sameAsPhone}</span>
-                    </label>
-                  </div>
-                  <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
-                    <CountryCodeDropdown
-                      value={sameAsPhone ? phoneCountryCode : whatsappCountryCode}
-                      selectedIso={sameAsPhone ? phoneCountryIso : whatsappCountryIso}
-                      disabled={sameAsPhone}
-                      onChange={(code, iso) => {
-                        setWhatsappCountryCode(code);
-                        if (iso) setWhatsappCountryIso(iso);
-                      }}
-                      icon={<MessageCircle size={12} className="text-emerald-600 dark:text-emerald-400 mr-0.5" />}
-                      ariaLabel="WhatsApp country code"
-                    />
-                    <input
-                      type="tel"
-                      required
-                      name="candidate_whatsapp_phone"
-                      id="candidate_whatsapp_phone"
-                      inputMode="tel"
-                      autoComplete="off"
-                      disabled={sameAsPhone}
-                      value={sameAsPhone ? phone : whatsapp}
-                      onChange={e => handleWhatsappChange(e.target.value)}
-                      placeholder="98765 43210"
-                      className={`flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground ${sameAsPhone ? 'opacity-70 bg-muted/20' : ''}`}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Section 2: Astrological Training & Learning Background */}
-            <div className="space-y-4 pt-4 border-t border-border">
-              <h3 className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
-                <GraduationCap size={15} />
-                {t.credentialsSection}
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Learning Institute / Gurukul */}
-                <div>
-                  <label className="label-field text-xs">
-                    {t.learningBgLabel}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={learningBackground}
-                    onChange={e => setLearningBackground(e.target.value)}
-                    placeholder={t.learningBgPlaceholder}
-                    className="input-field text-sm"
-                  />
-                  <p className="text-2xs text-muted-foreground mt-1">
-                    State the academy, university, guru name, or family lineage where you received training.
-                  </p>
-                </div>
-
-                {/* Degree / Diploma Title */}
-                <div>
-                  <label className="label-field text-xs">
-                    {t.certDetailsLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={courseDetails}
-                    onChange={e => setCourseDetails(e.target.value)}
-                    placeholder={t.certDetailsPlaceholder}
-                    className="input-field text-sm"
-                  />
-                  <p className="text-2xs text-muted-foreground mt-1">
-                    Mention your certification title, year of completion, or traditional title.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Section 3: Mandatory KYC Documents (Aadhaar & PAN) */}
-            <div className="space-y-4 pt-4 border-t border-border">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <h3 className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
-                  <ShieldCheck size={15} />
-                  Identity & Compliance Verification (Aadhaar & PAN Mandatory)
-                </h3>
-                <span className="text-2xs font-semibold px-2.5 py-0.5 rounded-full bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 border border-red-300 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse" />
-                  Mandatory Uploads
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* 1. Aadhaar Card (Mandatory) */}
-                <div className="p-4 rounded-xl bg-card border border-border space-y-3 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <label className="label-field text-xs font-bold text-foreground flex items-center gap-1">
-                      Aadhaar Card <span className="text-red-500 font-extrabold">*</span>
-                    </label>
-                    <span className="text-3xs font-semibold text-muted-foreground uppercase tracking-wider">
-                      Govt ID Verification
-                    </span>
-                  </div>
-
-                  <div>
-                    <label className="text-2xs text-muted-foreground font-medium block mb-1">
-                      Aadhaar Number (12 Digits) <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={aadhaarNumber}
-                      onChange={e => setAadhaarNumber(e.target.value)}
-                      placeholder="e.g. 5432 1098 7654"
-                      className="input-field text-sm"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-2xs text-muted-foreground font-medium block mb-1">
-                      Upload Aadhaar Document (Photo / PDF) <span className="text-red-500">*</span>
-                    </label>
-                    {aadhaarDocument ? (
-                      <div className="flex items-center justify-between p-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-11 h-11 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 border border-emerald-300 flex items-center justify-center overflow-hidden flex-shrink-0">
-                            {aadhaarDocument.startsWith('data:image') ? (
-                              <img src={aadhaarDocument} alt="Aadhaar Preview" className="w-full h-full object-cover" />
-                            ) : (
-                              <FileText size={20} className="text-emerald-700 dark:text-emerald-300" />
-                            )}
-                          </div>
-                          <div className="truncate">
-                            <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate flex items-center gap-1">
-                              <CheckCircle2 size={13} className="text-emerald-600 flex-shrink-0" />
-                              {aadhaarFileName || 'Aadhaar Card Attached'}
-                            </p>
-                            <p className="text-3xs text-emerald-700 dark:text-emerald-400">
-                              {aadhaarFileSize ? `${aadhaarFileSize} • ` : ''}Ready for Review
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleRemoveAadhaar}
-                          className="px-2 py-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 rounded transition-colors flex items-center gap-1 cursor-pointer flex-shrink-0 ml-2"
-                        >
-                          <Trash2 size={12} />
-                          <span className="text-2xs">Remove</span>
-                        </button>
+                return (
+                  <div key={section.id} className={sIdx === 0 ? 'space-y-4' : 'space-y-4 pt-4 border-t border-border'}>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <h3 className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
+                          {sectionIcon}
+                          {section.title}
+                        </h3>
+                        {section.subtitle ? (
+                          <p className="text-2xs text-muted-foreground mt-0.5">{section.subtitle}</p>
+                        ) : null}
                       </div>
-                    ) : (
-                      <label className="border-2 border-dashed border-input hover:border-primary/60 bg-muted/10 hover:bg-muted/20 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer transition-colors group">
-                        <div className="w-9 h-9 rounded-full bg-primary/10 group-hover:bg-primary/20 text-primary flex items-center justify-center mb-1.5 transition-colors">
-                          <Upload size={16} />
-                        </div>
-                        <p className="text-xs font-semibold text-foreground text-center">
-                          {isUploadingAadhaar ? 'Processing file...' : 'Upload Aadhaar Card (Front/Back)'}
-                        </p>
-                        <p className="text-3xs text-muted-foreground mt-0.5 text-center">
-                          JPG, PNG, WEBP, or PDF (Max 10MB)
-                        </p>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
-                          onChange={handleAadhaarUpload}
-                          className="hidden"
-                          disabled={isUploadingAadhaar}
-                        />
-                      </label>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. PAN Card (Mandatory) */}
-                <div className="p-4 rounded-xl bg-card border border-border space-y-3 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <label className="label-field text-xs font-bold text-foreground flex items-center gap-1">
-                      PAN Card <span className="text-red-500 font-extrabold">*</span>
-                    </label>
-                    <span className="text-3xs font-semibold text-muted-foreground uppercase tracking-wider">
-                      Tax & Compliance
-                    </span>
-                  </div>
-
-                  <div>
-                    <label className="text-2xs text-muted-foreground font-medium block mb-1">
-                      PAN Number (10 Characters) <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={panNumber}
-                      onChange={e => setPanNumber(e.target.value.toUpperCase())}
-                      placeholder="e.g. ABCDE1234F"
-                      className="input-field text-sm uppercase"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-2xs text-muted-foreground font-medium block mb-1">
-                      Upload PAN Card Document (Photo / PDF) <span className="text-red-500">*</span>
-                    </label>
-                    {panDocument ? (
-                      <div className="flex items-center justify-between p-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-11 h-11 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 border border-emerald-300 flex items-center justify-center overflow-hidden flex-shrink-0">
-                            {panDocument.startsWith('data:image') ? (
-                              <img src={panDocument} alt="PAN Preview" className="w-full h-full object-cover" />
-                            ) : (
-                              <FileText size={20} className="text-emerald-700 dark:text-emerald-300" />
-                            )}
-                          </div>
-                          <div className="truncate">
-                            <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate flex items-center gap-1">
-                              <CheckCircle2 size={13} className="text-emerald-600 flex-shrink-0" />
-                              {panFileName || 'PAN Card Attached'}
-                            </p>
-                            <p className="text-3xs text-emerald-700 dark:text-emerald-400">
-                              {panFileSize ? `${panFileSize} • ` : ''}Ready for Review
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleRemovePan}
-                          className="px-2 py-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 rounded transition-colors flex items-center gap-1 cursor-pointer flex-shrink-0 ml-2"
-                        >
-                          <Trash2 size={12} />
-                          <span className="text-2xs">Remove</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <label className="border-2 border-dashed border-input hover:border-primary/60 bg-muted/10 hover:bg-muted/20 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer transition-colors group">
-                        <div className="w-9 h-9 rounded-full bg-primary/10 group-hover:bg-primary/20 text-primary flex items-center justify-center mb-1.5 transition-colors">
-                          <Upload size={16} />
-                        </div>
-                        <p className="text-xs font-semibold text-foreground text-center">
-                          {isUploadingPan ? 'Processing file...' : 'Upload PAN Card Photo'}
-                        </p>
-                        <p className="text-3xs text-muted-foreground mt-0.5 text-center">
-                          JPG, PNG, WEBP, or PDF (Max 10MB)
-                        </p>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
-                          onChange={handlePanUpload}
-                          className="hidden"
-                          disabled={isUploadingPan}
-                        />
-                      </label>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Section 4: Optional Supporting Documents (Astro Certificates & Experience Letters) */}
-            <div className="space-y-4 pt-4 border-t border-border">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <h3 className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
-                  <Award size={15} />
-                  Astrology Certificates & Experience Letters (Optional)
-                </h3>
-                <span className="text-2xs font-semibold px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">
-                  Optional Uploads
-                </span>
-              </div>
-              <p className="text-2xs text-muted-foreground">
-                If you have any formal astrology certificates (e.g. ICAS, university diplomas), experience recommendation letters, or Gurukul lineage certificates, you can upload them here for the review panel.
-              </p>
-
-              {/* Uploaded Supporting Documents List */}
-              {otherDocuments.length > 0 && (
-                <div className="space-y-2">
-                  {otherDocuments.map(doc => (
-                    <div key={doc.id} className="flex items-center justify-between p-3 rounded-lg border border-border bg-card hover:border-primary/30 transition-colors">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden flex-shrink-0 text-primary">
-                          {doc.document.startsWith('data:image') ? (
-                            <img src={doc.document} alt={doc.title} className="w-full h-full object-cover" />
-                          ) : (
-                            <FileCheck2 size={18} />
-                          )}
-                        </div>
-                        <div className="truncate">
-                          <p className="text-xs font-bold text-foreground truncate">{doc.title}</p>
-                          <p className="text-3xs text-muted-foreground">
-                            {doc.category} • {doc.fileSize} • Uploaded {doc.uploadedAt}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveOtherDoc(doc.id)}
-                        className="p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 rounded transition-colors cursor-pointer flex-shrink-0 ml-2"
-                        title="Remove Document"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Add Document Box / Form */}
-              {isAddingOtherDoc ? (
-                <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 space-y-3 animate-fadeIn">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-foreground">Attach Supporting Document</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsAddingOtherDoc(false);
-                        setNewDocFile('');
-                        setNewDocFileName('');
-                        setNewDocTitle('');
-                      }}
-                      className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-2xs text-muted-foreground font-medium block mb-1">Document Title</label>
-                      <input
-                        type="text"
-                        value={newDocTitle}
-                        onChange={e => setNewDocTitle(e.target.value)}
-                        placeholder="e.g. ICAS Jyotish Visharada Certificate"
-                        className="input-field text-xs py-1.5"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-2xs text-muted-foreground font-medium block mb-1">Document Category</label>
-                      <select
-                        value={newDocCategory}
-                        onChange={e => setNewDocCategory(e.target.value)}
-                        className="input-field text-xs py-1.5"
-                      >
-                        <option value="Astrology Certificate / Degree">Astrology Certificate / Degree</option>
-                        <option value="Experience Letter">Experience Letter</option>
-                        <option value="Gurukul / Lineage Certificate">Gurukul / Lineage Certificate</option>
-                        <option value="Business / Registration Proof">Business / Registration Proof</option>
-                        <option value="Other Supporting Document">Other Supporting Document</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    {newDocFile ? (
-                      <div className="flex items-center justify-between p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30">
-                        <div className="flex items-center gap-2 truncate">
-                          <CheckCircle2 size={14} className="text-emerald-600 flex-shrink-0" />
-                          <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200 truncate">{newDocFileName}</span>
-                          <span className="text-3xs text-emerald-700 dark:text-emerald-400">({newDocFileSize})</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNewDocFile('');
-                            setNewDocFileName('');
-                            setNewDocFileSize('');
-                          }}
-                          className="text-2xs text-red-600 hover:underline cursor-pointer"
-                        >
-                          Change
-                        </button>
-                      </div>
-                    ) : (
-                      <label className="border border-dashed border-input hover:border-primary/60 bg-card rounded-lg p-3 flex items-center justify-center gap-2 cursor-pointer transition-colors">
-                        <Upload size={14} className="text-primary" />
-                        <span className="text-xs font-medium text-foreground">
-                          {isUploadingOther ? 'Processing file...' : 'Choose file (JPG, PNG, WEBP, PDF up to 10MB)'}
+                      {section.badgeText ? (
+                        <span className="text-2xs font-semibold px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">
+                          {section.badgeText}
                         </span>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp,application/pdf"
-                          onChange={handleOtherDocFileChange}
-                          className="hidden"
-                          disabled={isUploadingOther}
-                        />
-                      </label>
-                    )}
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingOtherDoc(false)}
-                      className="px-3 py-1.5 text-xs border border-border rounded-lg text-muted-foreground hover:bg-muted cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleAddOtherDoc}
-                      disabled={!newDocFile}
-                      className="btn-primary text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                    >
-                      <Plus size={13} />
-                      Attach Document
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setIsAddingOtherDoc(true)}
-                  className="w-full py-2.5 px-3 border border-dashed border-primary/40 hover:border-primary rounded-xl text-xs font-semibold text-primary hover:bg-primary/5 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Plus size={14} />
-                  <span>Add Astrological Certificate, Degree or Experience Letter</span>
-                </button>
-              )}
-            </div>
-
-            {/* Section 4: Practice & Specialisation Details */}
-            <div className="space-y-4 pt-4 border-t border-border">
-              <h3 className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
-                <Compass size={15} />
-                {t.practiceSection}
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Primary Specialisation — Dropdown */}
-                <div className="md:col-span-2">
-                  <label className="label-field text-xs mb-1.5 block">{t.specialisationLabel} * <span className="text-2xs text-muted-foreground font-normal">({t.specialisationHelp})</span></label>
-                  <button
-                    ref={specRef}
-                    type="button"
-                    onClick={() => {
-                      if (!specRef.current) return;
-                      const r = specRef.current.getBoundingClientRect();
-                      const panelH = 360;
-                      const top = (r.top > panelH)
-                        ? r.top + window.scrollY - panelH - 6
-                        : r.bottom + window.scrollY + 6;
-                      setSpecPos({ top, left: r.left + window.scrollX, width: r.width });
-                      setSpecOpen(v => !v);
-                    }}
-                    className="w-full input-field text-sm flex items-center justify-between gap-2 cursor-pointer text-left"
-                  >
-                    <span className={specialisations.length === 0 ? 'text-muted-foreground' : 'text-foreground font-medium'}>
-                      {specialisations.length === 0 
-                        ? 'Select specialisation(s)...' 
-                        : [
-                            ...specialisations.filter(s => s !== 'Other'),
-                            ...(specialisations.includes('Other') && otherSpecialisation.trim() ? [`Other (${otherSpecialisation.trim()})`] : specialisations.includes('Other') ? ['Other'] : [])
-                          ].join(', ')}
-                    </span>
-                    <ChevronDown size={14} className={`flex-shrink-0 text-muted-foreground transition-transform duration-150 ${specOpen ? 'rotate-180 text-primary' : ''}`} />
-                  </button>
-                  {specialisations.length === 0 && <p className="text-2xs text-red-500 mt-1">Please select at least one specialisation.</p>}
-
-                  {specialisations.includes('Other') && (
-                    <div className="mt-2.5">
-                      <input
-                        type="text"
-                        value={otherSpecialisation}
-                        onChange={e => {
-                          setOtherSpecialisation(e.target.value);
-                          if (strongestConsultationArea.includes('(Other)') || strongestConsultationArea === 'Other') {
-                            setStrongestConsultationArea(e.target.value.trim() ? `${e.target.value.trim()} (Other)` : 'Other');
-                          }
-                        }}
-                        placeholder="Please specify other specialisation (e.g. Graphology, Western Astrology)..."
-                        className="input-field text-sm w-full"
-                        required
-                      />
+                      ) : null}
                     </div>
-                  )}
-                </div>
 
-                {/* Which is your strongest consultation area? */}
-                <div className="md:col-span-2">
-                  <label className="label-field text-xs mb-1.5 block font-semibold text-foreground">
-                    Which is your strongest consultation area? *
-                  </label>
-                  <select
-                    value={strongestConsultationArea}
-                    onChange={e => setStrongestConsultationArea(e.target.value)}
-                    className="input-field text-sm w-full bg-background text-foreground"
-                    required
-                  >
-                    {[
-                      'Vedic Astrology',
-                      'KP Astrology',
-                      'Nadi Astrology',
-                      'Lal Kitab',
-                      'Tarot',
-                      'Numerology',
-                      'Palmistry',
-                      'Vastu',
-                      'Face Reading',
-                      'Reiki',
-                      'Angel Reading',
-                      'Prashna',
-                      'Psychic Reading',
-                      'Pendulum Dowsing',
-                    ].map(area => (
-                      <option key={area} value={area}>
-                        {area}
-                      </option>
-                    ))}
-                    {otherSpecialisation.trim() ? (
-                      <option value={`${otherSpecialisation.trim()} (Other)`}>
-                        {otherSpecialisation.trim()} (Other)
-                      </option>
-                    ) : specialisations.includes('Other') ? (
-                      <option value="Other">Other</option>
-                    ) : null}
-                  </select>
-                </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                      {activeFields.map((field) => {
+                        const reqStar = field.required ? <span className="text-red-500 font-extrabold"> *</span> : null;
 
-                {/* Experience */}
-                <div>
-                  <label className="label-field text-xs">{t.experienceLabel} *</label>
-                  <input
-                    type="text"
-                    required
-                    value={experience}
-                    onChange={e => setExperience(e.target.value)}
-                    placeholder="e.g. 12+ years"
-                    className="input-field text-sm"
-                  />
-                </div>
+                        if (field.id === 'name') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs">
+                                {field.label}{reqStar}
+                              </label>
+                              <input
+                                type="text"
+                                required={field.required}
+                                name="name"
+                                id="candidate-name"
+                                autoComplete="name"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder={field.placeholder || t.fullNamePlaceholder}
+                                className="input-field text-sm"
+                              />
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
 
-                {/* City & State */}
-                <div>
-                  <label className="label-field text-xs">{t.locationLabel} *</label>
-                  <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
-                    <div className="bg-muted/50 px-3 py-2 border-r border-border flex items-center text-muted-foreground">
-                      <MapPin size={13} className="text-primary" />
+                        if (field.id === 'email') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs flex items-center justify-between">
+                                <span>{field.label}{reqStar}</span>
+                                {field.badgeText ? (
+                                  <span className="text-2xs text-primary font-medium">{field.badgeText}</span>
+                                ) : null}
+                              </label>
+                              <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
+                                <div className="bg-muted/50 px-3 py-2 border-r border-border flex items-center text-muted-foreground">
+                                  <Mail size={13} className="text-primary" />
+                                </div>
+                                <input
+                                  type="email"
+                                  required={field.required}
+                                  name="email"
+                                  id="candidate-email"
+                                  autoComplete="email"
+                                  value={email}
+                                  onChange={(e) => setEmail(e.target.value)}
+                                  placeholder={field.placeholder || 'astrologer@example.com'}
+                                  className="flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground"
+                                />
+                              </div>
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'phone') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
+                                <CountryCodeDropdown
+                                  value={phoneCountryCode}
+                                  selectedIso={phoneCountryIso}
+                                  onChange={(code, iso) => {
+                                    setPhoneCountryCode(code);
+                                    if (iso) setPhoneCountryIso(iso);
+                                    if (sameAsPhone) {
+                                      setWhatsappCountryCode(code);
+                                      if (iso) setWhatsappCountryIso(iso);
+                                    }
+                                  }}
+                                  icon={<Phone size={12} className="text-primary mr-0.5" />}
+                                  ariaLabel="Calling phone country code"
+                                />
+                                <input
+                                  type="tel"
+                                  required={field.required}
+                                  name="candidate_calling_phone"
+                                  id="candidate_calling_phone"
+                                  inputMode="tel"
+                                  autoComplete="off"
+                                  value={phone}
+                                  onChange={(e) => handlePhoneChange(e.target.value)}
+                                  placeholder={field.placeholder || '98765 43210'}
+                                  className="flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground"
+                                />
+                              </div>
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'whatsapp') {
+                          return (
+                            <div key={field.id}>
+                              <div className="flex items-center justify-between mb-1 gap-2">
+                                <label className="label-field text-xs mb-0">{field.label}{reqStar}</label>
+                                <label className="flex items-center gap-1.5 text-2xs text-muted-foreground cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={sameAsPhone}
+                                    onChange={(e) => {
+                                      setSameAsPhone(e.target.checked);
+                                      if (e.target.checked) {
+                                        setWhatsapp(phone);
+                                        setWhatsappCountryCode(phoneCountryCode);
+                                        setWhatsappCountryIso(phoneCountryIso);
+                                      }
+                                    }}
+                                    className="rounded border-input text-primary focus:ring-primary h-3 w-3"
+                                  />
+                                  <span>{cmsApply.texts?.sameAsPhoneLabel || t.sameAsPhone}</span>
+                                </label>
+                              </div>
+                              <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
+                                <CountryCodeDropdown
+                                  value={sameAsPhone ? phoneCountryCode : whatsappCountryCode}
+                                  selectedIso={sameAsPhone ? phoneCountryIso : whatsappCountryIso}
+                                  disabled={sameAsPhone}
+                                  onChange={(code, iso) => {
+                                    setWhatsappCountryCode(code);
+                                    if (iso) setWhatsappCountryIso(iso);
+                                  }}
+                                  icon={<MessageCircle size={12} className="text-emerald-600 dark:text-emerald-400 mr-0.5" />}
+                                  ariaLabel="WhatsApp country code"
+                                />
+                                <input
+                                  type="tel"
+                                  name="candidate_whatsapp_phone"
+                                  id="candidate_whatsapp_phone"
+                                  inputMode="tel"
+                                  autoComplete="off"
+                                  disabled={sameAsPhone}
+                                  value={sameAsPhone ? phone : whatsapp}
+                                  onChange={(e) => handleWhatsappChange(e.target.value)}
+                                  placeholder={field.placeholder || '98765 43210'}
+                                  className={`flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground ${sameAsPhone ? 'opacity-70 bg-muted/20' : ''}`}
+                                />
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'learningBackground') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <input
+                                type="text"
+                                value={learningBackground}
+                                onChange={(e) => setLearningBackground(e.target.value)}
+                                placeholder={field.placeholder || t.learningBgPlaceholder}
+                                className="input-field text-sm"
+                              />
+                              {field.helperText ? (
+                                <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p>
+                              ) : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'courseDetails') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <input
+                                type="text"
+                                value={courseDetails}
+                                onChange={(e) => setCourseDetails(e.target.value)}
+                                placeholder={field.placeholder || t.certDetailsPlaceholder}
+                                className="input-field text-sm"
+                              />
+                              {field.helperText ? (
+                                <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p>
+                              ) : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'aadhaar' || field.type === 'aadhaar_kyc') {
+                          return (
+                            <div key={field.id} className="p-4 rounded-xl bg-card border border-border space-y-3 shadow-2xs">
+                              <div className="flex items-center justify-between">
+                                <label className="label-field text-xs font-bold text-foreground flex items-center gap-1">
+                                  {field.label}{reqStar}
+                                </label>
+                                <span className="text-3xs font-semibold text-muted-foreground uppercase tracking-wider">
+                                  {field.badgeText || 'Govt ID Verification'}
+                                </span>
+                              </div>
+                              <div>
+                                <label className="text-2xs text-muted-foreground font-medium block mb-1">
+                                  Aadhaar Number (12 Digits){reqStar}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={aadhaarNumber}
+                                  onChange={(e) => setAadhaarNumber(e.target.value)}
+                                  placeholder={field.placeholder || 'e.g. 5432 1098 7654'}
+                                  className="input-field text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-2xs text-muted-foreground font-medium block mb-1">
+                                  {field.helperText || 'Upload Aadhaar Document (Photo / PDF)'}{reqStar}
+                                </label>
+                                {aadhaarDocument ? (
+                                  <div className="flex items-center justify-between p-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div className="w-11 h-11 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 border border-emerald-300 flex items-center justify-center overflow-hidden flex-shrink-0">
+                                        {aadhaarDocument.startsWith('data:image') ? (
+                                          <img src={aadhaarDocument} alt="Aadhaar Preview" className="w-full h-full object-cover" />
+                                        ) : (
+                                          <FileText size={20} className="text-emerald-700 dark:text-emerald-300" />
+                                        )}
+                                      </div>
+                                      <div className="truncate">
+                                        <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate flex items-center gap-1">
+                                          <CheckCircle2 size={13} className="text-emerald-600 flex-shrink-0" />
+                                          {aadhaarFileName || 'Aadhaar Card Attached'}
+                                        </p>
+                                        <p className="text-3xs text-emerald-700 dark:text-emerald-400">
+                                          {aadhaarFileSize ? `${aadhaarFileSize} • ` : ''}Ready for Review
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={handleRemoveAadhaar}
+                                      className="px-2 py-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 rounded transition-colors flex items-center gap-1 cursor-pointer flex-shrink-0 ml-2"
+                                    >
+                                      <Trash2 size={12} />
+                                      <span className="text-2xs">Remove</span>
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <label className="border-2 border-dashed border-input hover:border-primary/60 bg-muted/10 hover:bg-muted/20 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer transition-colors group">
+                                    <div className="w-9 h-9 rounded-full bg-primary/10 group-hover:bg-primary/20 text-primary flex items-center justify-center mb-1.5 transition-colors">
+                                      <Upload size={16} />
+                                    </div>
+                                    <p className="text-xs font-semibold text-foreground text-center">
+                                      {isUploadingAadhaar ? 'Processing file...' : 'Upload Aadhaar Card (Front/Back)'}
+                                    </p>
+                                    <p className="text-3xs text-muted-foreground mt-0.5 text-center">
+                                      JPG, PNG, WEBP, or PDF (Max 10MB)
+                                    </p>
+                                    <input
+                                      type="file"
+                                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                                      onChange={handleAadhaarUpload}
+                                      className="hidden"
+                                      disabled={isUploadingAadhaar}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'pan' || field.type === 'pan_kyc') {
+                          return (
+                            <div key={field.id} className="p-4 rounded-xl bg-card border border-border space-y-3 shadow-2xs">
+                              <div className="flex items-center justify-between">
+                                <label className="label-field text-xs font-bold text-foreground flex items-center gap-1">
+                                  {field.label}{reqStar}
+                                </label>
+                                <span className="text-3xs font-semibold text-muted-foreground uppercase tracking-wider">
+                                  {field.badgeText || 'Tax & Compliance'}
+                                </span>
+                              </div>
+                              <div>
+                                <label className="text-2xs text-muted-foreground font-medium block mb-1">
+                                  PAN Number (10 Characters){reqStar}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={panNumber}
+                                  onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                                  placeholder={field.placeholder || 'e.g. ABCDE1234F'}
+                                  className="input-field text-sm uppercase"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-2xs text-muted-foreground font-medium block mb-1">
+                                  {field.helperText || 'Upload PAN Card Document (Photo / PDF)'}{reqStar}
+                                </label>
+                                {panDocument ? (
+                                  <div className="flex items-center justify-between p-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div className="w-11 h-11 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 border border-emerald-300 flex items-center justify-center overflow-hidden flex-shrink-0">
+                                        {panDocument.startsWith('data:image') ? (
+                                          <img src={panDocument} alt="PAN Preview" className="w-full h-full object-cover" />
+                                        ) : (
+                                          <FileText size={20} className="text-emerald-700 dark:text-emerald-300" />
+                                        )}
+                                      </div>
+                                      <div className="truncate">
+                                        <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate flex items-center gap-1">
+                                          <CheckCircle2 size={13} className="text-emerald-600 flex-shrink-0" />
+                                          {panFileName || 'PAN Card Attached'}
+                                        </p>
+                                        <p className="text-3xs text-emerald-700 dark:text-emerald-400">
+                                          {panFileSize ? `${panFileSize} • ` : ''}Ready for Review
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={handleRemovePan}
+                                      className="px-2 py-1 text-xs text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 rounded transition-colors flex items-center gap-1 cursor-pointer flex-shrink-0 ml-2"
+                                    >
+                                      <Trash2 size={12} />
+                                      <span className="text-2xs">Remove</span>
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <label className="border-2 border-dashed border-input hover:border-primary/60 bg-muted/10 hover:bg-muted/20 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer transition-colors group">
+                                    <div className="w-9 h-9 rounded-full bg-primary/10 group-hover:bg-primary/20 text-primary flex items-center justify-center mb-1.5 transition-colors">
+                                      <Upload size={16} />
+                                    </div>
+                                    <p className="text-xs font-semibold text-foreground text-center">
+                                      {isUploadingPan ? 'Processing file...' : 'Upload PAN Card Photo'}
+                                    </p>
+                                    <p className="text-3xs text-muted-foreground mt-0.5 text-center">
+                                      JPG, PNG, WEBP, or PDF (Max 10MB)
+                                    </p>
+                                    <input
+                                      type="file"
+                                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                                      onChange={handlePanUpload}
+                                      className="hidden"
+                                      disabled={isUploadingPan}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'otherDocuments' || field.type === 'supporting_docs') {
+                          return (
+                            <div key={field.id} className="md:col-span-2 space-y-3 pt-2">
+                              <div className="flex items-center justify-between flex-wrap gap-2">
+                                <label className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
+                                  <Award size={15} />
+                                  {field.label}{reqStar}
+                                </label>
+                                <span className="text-2xs font-semibold px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">
+                                  {field.badgeText || 'Optional'}
+                                </span>
+                              </div>
+                              {field.helperText ? (
+                                <p className="text-2xs text-muted-foreground">{field.helperText}</p>
+                              ) : null}
+
+                              {otherDocuments.length > 0 && (
+                                <div className="space-y-2">
+                                  {otherDocuments.map((doc) => (
+                                    <div key={doc.id} className="flex items-center justify-between p-3 rounded-lg border border-border bg-card hover:border-primary/30 transition-colors">
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        <div className="w-10 h-10 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center overflow-hidden flex-shrink-0 text-primary">
+                                          {doc.document.startsWith('data:image') ? (
+                                            <img src={doc.document} alt={doc.title} className="w-full h-full object-cover" />
+                                          ) : (
+                                            <FileCheck2 size={18} />
+                                          )}
+                                        </div>
+                                        <div className="truncate">
+                                          <p className="text-xs font-bold text-foreground truncate">{doc.title}</p>
+                                          <p className="text-3xs text-muted-foreground">
+                                            {doc.category} • {doc.fileSize} • Uploaded {doc.uploadedAt}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveOtherDoc(doc.id)}
+                                        className="p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 rounded transition-colors cursor-pointer flex-shrink-0 ml-2"
+                                        title="Remove Document"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {isAddingOtherDoc ? (
+                                <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 space-y-3 animate-fadeIn">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-bold text-foreground">Attach Supporting Document</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setIsAddingOtherDoc(false);
+                                        setNewDocFile('');
+                                        setNewDocFileName('');
+                                        setNewDocTitle('');
+                                      }}
+                                      className="text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                      <label className="text-2xs text-muted-foreground font-medium block mb-1">Document Title</label>
+                                      <input
+                                        type="text"
+                                        value={newDocTitle}
+                                        onChange={(e) => setNewDocTitle(e.target.value)}
+                                        placeholder="e.g. ICAS Jyotish Visharada Certificate"
+                                        className="input-field text-xs py-1.5"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="text-2xs text-muted-foreground font-medium block mb-1">Document Category</label>
+                                      <select
+                                        value={newDocCategory}
+                                        onChange={(e) => setNewDocCategory(e.target.value)}
+                                        className="input-field text-xs py-1.5"
+                                      >
+                                        {(cmsApply.supportingDocCategories || [
+                                          'Astrology Certificate / Degree',
+                                          'Experience Letter',
+                                          'Gurukul / Lineage Certificate',
+                                          'Business / Registration Proof',
+                                          'Other Supporting Document',
+                                        ]).map((cat) => (
+                                          <option key={cat} value={cat}>{cat}</option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  </div>
+                                  <div>
+                                    {newDocFile ? (
+                                      <div className="flex items-center justify-between p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30">
+                                        <div className="flex items-center gap-2 truncate">
+                                          <CheckCircle2 size={14} className="text-emerald-600 flex-shrink-0" />
+                                          <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200 truncate">{newDocFileName}</span>
+                                          <span className="text-3xs text-emerald-700 dark:text-emerald-400">({newDocFileSize})</span>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setNewDocFile('');
+                                            setNewDocFileName('');
+                                            setNewDocFileSize('');
+                                          }}
+                                          className="text-2xs text-red-600 hover:underline cursor-pointer"
+                                        >
+                                          Change
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <label className="border border-dashed border-input hover:border-primary/60 bg-card rounded-lg p-3 flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                                        <Upload size={14} className="text-primary" />
+                                        <span className="text-xs font-medium text-foreground">
+                                          {isUploadingOther ? 'Processing file...' : 'Choose file (JPG, PNG, WEBP, PDF up to 10MB)'}
+                                        </span>
+                                        <input
+                                          type="file"
+                                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                                          onChange={handleOtherDocFileChange}
+                                          className="hidden"
+                                          disabled={isUploadingOther}
+                                        />
+                                      </label>
+                                    )}
+                                  </div>
+                                  <div className="flex justify-end gap-2 pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setIsAddingOtherDoc(false)}
+                                      className="px-3 py-1.5 text-xs border border-border rounded-lg text-muted-foreground hover:bg-muted cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={handleAddOtherDoc}
+                                      disabled={!newDocFile}
+                                      className="btn-primary text-xs py-1.5 px-3 rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Plus size={13} />
+                                      Attach Document
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setIsAddingOtherDoc(true)}
+                                  className="w-full py-2.5 px-3 border border-dashed border-primary/40 hover:border-primary rounded-xl text-xs font-semibold text-primary hover:bg-primary/5 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <Plus size={14} />
+                                  <span>Add Astrological Certificate, Degree or Experience Letter</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'specialisations') {
+                          return (
+                            <div key={field.id} className="md:col-span-2">
+                              <label className="label-field text-xs mb-1.5 block">
+                                {field.label}{reqStar}{' '}
+                                {field.helperText ? (
+                                  <span className="text-2xs text-muted-foreground font-normal">({field.helperText})</span>
+                                ) : null}
+                              </label>
+                              <button
+                                ref={specRef}
+                                type="button"
+                                onClick={() => {
+                                  if (!specRef.current) return;
+                                  const r = specRef.current.getBoundingClientRect();
+                                  const panelH = 360;
+                                  const top = (r.top > panelH)
+                                    ? r.top + window.scrollY - panelH - 6
+                                    : r.bottom + window.scrollY + 6;
+                                  setSpecPos({ top, left: r.left + window.scrollX, width: r.width });
+                                  setSpecOpen((v) => !v);
+                                }}
+                                className="w-full input-field text-sm flex items-center justify-between gap-2 cursor-pointer text-left"
+                              >
+                                <span className={specialisations.length === 0 ? 'text-muted-foreground' : 'text-foreground font-medium'}>
+                                  {specialisations.length === 0
+                                    ? (field.placeholder || 'Select specialisation(s)...')
+                                    : [
+                                        ...specialisations.filter((s) => s !== 'Other'),
+                                        ...(specialisations.includes('Other') && otherSpecialisation.trim()
+                                          ? [`Other (${otherSpecialisation.trim()})`]
+                                          : specialisations.includes('Other')
+                                          ? ['Other']
+                                          : []),
+                                      ].join(', ')}
+                                </span>
+                                <ChevronDown size={14} className={`flex-shrink-0 text-muted-foreground transition-transform duration-150 ${specOpen ? 'rotate-180 text-primary' : ''}`} />
+                              </button>
+                              {specialisations.includes('Other') && (
+                                <div className="mt-2.5">
+                                  <input
+                                    type="text"
+                                    value={otherSpecialisation}
+                                    onChange={(e) => setOtherSpecialisation(e.target.value)}
+                                    placeholder="Please specify other specialisation (e.g. Graphology, Western Astrology)..."
+                                    className="input-field text-sm w-full"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'strongestAreas') {
+                          return (
+                            <div key={field.id} className="md:col-span-2">
+                              <label className="label-field text-xs mb-1.5 block font-semibold text-foreground">
+                                {field.label}{reqStar}
+                              </label>
+                              <button
+                                ref={areaRef}
+                                type="button"
+                                onClick={() => {
+                                  if (!areaRef.current) return;
+                                  const r = areaRef.current.getBoundingClientRect();
+                                  const panelH = 380;
+                                  const spaceBelow = window.innerHeight - r.bottom;
+                                  const top = (spaceBelow < panelH && r.top > panelH)
+                                    ? r.top + window.scrollY - panelH - 6
+                                    : r.bottom + window.scrollY + 6;
+                                  setAreaPos({ top, left: r.left + window.scrollX, width: r.width });
+                                  setAreaOpen((v) => !v);
+                                }}
+                                className="w-full input-field text-sm flex items-center justify-between gap-2 cursor-pointer text-left"
+                              >
+                                <span className={strongestConsultationAreas.length === 0 ? 'text-muted-foreground' : 'text-foreground font-medium'}>
+                                  {strongestConsultationAreas.length > 0
+                                    ? `${strongestConsultationAreas.length} Remedy Area(s) Selected`
+                                    : (field.placeholder || 'Select Ashtadigbandhana Remedies...')}
+                                </span>
+                                <ChevronDown size={14} className={`flex-shrink-0 text-muted-foreground transition-transform duration-150 ${areaOpen ? 'rotate-180 text-primary' : ''}`} />
+                              </button>
+                              {strongestConsultationAreas.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 mt-2">
+                                  {strongestConsultationAreas.map((area) => (
+                                    <button
+                                      key={area}
+                                      type="button"
+                                      onClick={() => setStrongestConsultationAreas((prev) => prev.filter((a) => a !== area))}
+                                      className="text-xs font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full border border-primary/20 hover:bg-primary/20 transition cursor-pointer"
+                                    >
+                                      {area} ×
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'experience') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <input
+                                type="text"
+                                value={experience}
+                                onChange={(e) => setExperience(e.target.value)}
+                                placeholder={field.placeholder || 'e.g., 8'}
+                                className="input-field text-sm"
+                              />
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'location') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <div className="flex rounded-md border border-input overflow-hidden bg-background focus-within:ring-2 focus-within:ring-primary/20">
+                                <div className="bg-muted/50 px-3 py-2 border-r border-border flex items-center text-muted-foreground">
+                                  <MapPin size={13} className="text-primary" />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={location}
+                                  onChange={(e) => setLocation(e.target.value)}
+                                  placeholder={field.placeholder || t.locationPlaceholder}
+                                  className="flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground"
+                                />
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'languages') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs mb-1.5 block">{field.label}{reqStar}</label>
+                              <button
+                                ref={langRef}
+                                type="button"
+                                onClick={() => {
+                                  if (!langRef.current) return;
+                                  const r = langRef.current.getBoundingClientRect();
+                                  const panelH = 420;
+                                  const top = (r.top > panelH)
+                                    ? r.top + window.scrollY - panelH - 6
+                                    : r.bottom + window.scrollY + 6;
+                                  setLangPos({ top, left: r.left + window.scrollX, width: r.width });
+                                  setLangOpen((v) => !v);
+                                }}
+                                className="w-full input-field text-sm flex items-center justify-between gap-2 cursor-pointer text-left"
+                              >
+                                <span className={selectedLanguages.length === 0 && !otherLanguage.trim() ? 'text-muted-foreground' : 'text-foreground font-medium'}>
+                                  {[
+                                    ...selectedLanguages,
+                                    ...(otherLanguage.trim() ? [otherLanguage.trim()] : []),
+                                  ].join(', ') || (field.placeholder || 'Select language(s)...')}
+                                </span>
+                                <ChevronDown size={14} className={`flex-shrink-0 text-muted-foreground transition-transform duration-150 ${langOpen ? 'rotate-180 text-primary' : ''}`} />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (field.id === 'bio') {
+                          return (
+                            <div key={field.id} className="md:col-span-2">
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <textarea
+                                rows={3}
+                                value={bio}
+                                onChange={(e) => setBio(e.target.value)}
+                                placeholder={field.placeholder || t.bioPlaceholder}
+                                className="input-field text-sm"
+                              />
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
+
+                        // GENERIC CUSTOM ADMIN-ADDED FIELDS
+                        const opts = resolveFieldOptions(field);
+                        const val = customValues[field.id];
+
+                        if (field.type === 'textarea') {
+                          return (
+                            <div key={field.id} className="md:col-span-2">
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <textarea
+                                rows={3}
+                                value={typeof val === 'string' ? val : ''}
+                                onChange={(e) => setCustomValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                                placeholder={field.placeholder || ''}
+                                className="input-field text-sm"
+                              />
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.type === 'select') {
+                          return (
+                            <div key={field.id}>
+                              <label className="label-field text-xs">{field.label}{reqStar}</label>
+                              <select
+                                value={typeof val === 'string' ? val : ''}
+                                onChange={(e) => setCustomValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                                className="input-field text-sm"
+                              >
+                                <option value="">{field.placeholder || 'Select an option...'}</option>
+                                {opts.map((opt) => (
+                                  <option key={opt} value={opt}>{opt}</option>
+                                ))}
+                              </select>
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.type === 'multiselect') {
+                          const selectedArr: string[] = Array.isArray(val) ? val : [];
+                          return (
+                            <div key={field.id} className="md:col-span-2">
+                              <label className="label-field text-xs mb-1.5 block">{field.label}{reqStar}</label>
+                              <div className="flex flex-wrap gap-2">
+                                {opts.map((opt) => {
+                                  const checked = selectedArr.includes(opt);
+                                  return (
+                                    <button
+                                      key={opt}
+                                      type="button"
+                                      onClick={() =>
+                                        setCustomValues((p) => ({
+                                          ...p,
+                                          [field.id]: checked
+                                            ? selectedArr.filter((x) => x !== opt)
+                                            : [...selectedArr, opt],
+                                        }))
+                                      }
+                                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                                        checked
+                                          ? 'bg-primary text-primary-foreground border-primary'
+                                          : 'bg-card text-foreground border-border hover:border-primary/50'
+                                      }`}
+                                    >
+                                      {opt} {checked ? '✓' : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                            </div>
+                          );
+                        }
+
+                        if (field.type === 'file') {
+                          const fileData = val && typeof val === 'object' ? val : null;
+                          return (
+                            <div key={field.id} className="p-4 rounded-xl bg-card border border-border space-y-2.5">
+                              <div className="flex items-center justify-between">
+                                <label className="label-field text-xs font-bold text-foreground">
+                                  {field.label}{reqStar}
+                                </label>
+                                {field.badgeText ? (
+                                  <span className="text-3xs font-semibold text-muted-foreground uppercase">{field.badgeText}</span>
+                                ) : null}
+                              </div>
+                              {field.helperText ? <p className="text-2xs text-muted-foreground">{field.helperText}</p> : null}
+                              {fileData?.dataUrl ? (
+                                <div className="flex items-center justify-between p-2.5 rounded-lg border border-emerald-300 bg-emerald-50/70">
+                                  <span className="text-xs font-semibold text-emerald-900 truncate">{fileData.fileName || 'Attached File'}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCustomValues((p) => { const copy = { ...p }; delete copy[field.id]; return copy; })}
+                                    className="text-xs text-red-600 font-semibold cursor-pointer ml-2"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              ) : (
+                                <label className="border-2 border-dashed border-input hover:border-primary/60 rounded-xl p-4 flex flex-col items-center justify-center cursor-pointer">
+                                  <Upload size={16} className="text-primary mb-1" />
+                                  <span className="text-xs font-semibold text-foreground">
+                                    {uploadingCustomFieldId === field.id ? 'Processing file...' : (field.placeholder || 'Upload Photo / PDF')}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                                    className="hidden"
+                                    disabled={uploadingCustomFieldId === field.id}
+                                    onChange={async (e) => {
+                                      const fObj = e.target.files?.[0];
+                                      if (!fObj) return;
+                                      setUploadingCustomFieldId(field.id);
+                                      try {
+                                        const dataUrl = await compressImageFile(fObj);
+                                        setCustomValues((p) => ({
+                                          ...p,
+                                          [field.id]: { dataUrl, fileName: fObj.name },
+                                        }));
+                                      } finally {
+                                        setUploadingCustomFieldId(null);
+                                      }
+                                    }}
+                                  />
+                                </label>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={field.id}>
+                            <label className="label-field text-xs">{field.label}{reqStar}</label>
+                            <input
+                              type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : field.type === 'phone' ? 'tel' : 'text'}
+                              value={typeof val === 'string' ? val : ''}
+                              onChange={(e) => setCustomValues((p) => ({ ...p, [field.id]: e.target.value }))}
+                              placeholder={field.placeholder || ''}
+                              className="input-field text-sm"
+                            />
+                            {field.helperText ? <p className="text-2xs text-muted-foreground mt-1">{field.helperText}</p> : null}
+                          </div>
+                        );
+                      })}
                     </div>
-                    <input
-                      type="text"
-                      required
-                      value={location}
-                      onChange={e => setLocation(e.target.value)}
-                      placeholder={t.locationPlaceholder}
-                      className="flex-1 px-3 py-2 text-sm bg-transparent outline-none text-foreground"
-                    />
                   </div>
-                </div>
-
-                {/* Languages Spoken — Dropdown */}
-                <div>
-                  <label className="label-field text-xs mb-1.5 block">{t.languagesLabel} *</label>
-                  <button
-                    ref={langRef}
-                    type="button"
-                    onClick={() => {
-                      if (!langRef.current) return;
-                      const r = langRef.current.getBoundingClientRect();
-                      const panelH = 420;
-                      const top = (r.top > panelH)
-                        ? r.top + window.scrollY - panelH - 6
-                        : r.bottom + window.scrollY + 6;
-                      setLangPos({ top, left: r.left + window.scrollX, width: r.width });
-                      setLangOpen(v => !v);
-                    }}
-                    className="w-full input-field text-sm flex items-center justify-between gap-2 cursor-pointer text-left"
-                  >
-                    <span className={selectedLanguages.length === 0 && !otherLanguage.trim() ? 'text-muted-foreground' : 'text-foreground font-medium'}>
-                      {[
-                        ...selectedLanguages,
-                        ...(otherLanguage.trim() ? [otherLanguage.trim()] : [])
-                      ].join(', ') || 'Select language(s)...'}
-                    </span>
-                    <ChevronDown size={14} className={`flex-shrink-0 text-muted-foreground transition-transform duration-150 ${langOpen ? 'rotate-180 text-primary' : ''}`} />
-                  </button>
-                </div>
-
-              </div>
-
-              {/* Professional Bio */}
-              <div>
-                <label className="label-field text-xs">{t.bioLabel}</label>
-                <textarea
-                  rows={3}
-                  value={bio}
-                  onChange={e => setBio(e.target.value)}
-                  placeholder={t.bioPlaceholder}
-                  className="input-field text-sm"
-                />
-              </div>
-            </div>
+                );
+              })}
 
             <div className="flex justify-end pt-4 border-t border-border">
               <button
                 type="submit"
-                className="btn-primary text-sm py-2.5 px-6 flex items-center gap-2 shadow-sm cursor-pointer"
+                disabled={isSubmittingFinal}
+                className="btn-primary text-sm py-3 px-7 flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-60"
               >
-                <span>{t.btnStartAssessment}</span>
-                <ChevronRight size={15} />
+                {isSubmittingFinal ? (
+                  <>
+                    <RefreshCw size={15} className="animate-spin" />
+                    <span>{cmsApply.texts?.submittingButtonLabel || 'Submitting Application...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={16} />
+                    <span>{cmsApply.submitButtonLabel || 'Submit Application for Verification'}</span>
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -2277,23 +2563,27 @@ function CandidateApplyPortal() {
                 <p style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280' }}>SELECT ALL THAT APPLY</p>
               </div>
               <div style={{ maxHeight: '340px', overflowY: 'auto', padding: '6px' }}>
-                {[
-                  { v: 'Vedic Astrology', l: 'Vedic Astrology' },
-                  { v: 'KP Astrology', l: 'KP Astrology' },
-                  { v: 'Nadi Astrology', l: 'Nadi Astrology' },
-                  { v: 'Lal Kitab', l: 'Lal Kitab' },
-                  { v: 'Tarot', l: 'Tarot' },
-                  { v: 'Numerology', l: 'Numerology' },
-                  { v: 'Palmistry', l: 'Palmistry' },
-                  { v: 'Vastu', l: 'Vastu' },
-                  { v: 'Face Reading', l: 'Face Reading' },
-                  { v: 'Reiki', l: 'Reiki' },
-                  { v: 'Angel Reading', l: 'Angel Reading' },
-                  { v: 'Prashna', l: 'Prashna' },
-                  { v: 'Psychic Reading', l: 'Psychic Reading' },
-                  { v: 'Pendulum Dowsing', l: 'Pendulum Dowsing' },
-                  { v: 'Other', l: 'Other' },
-                ].map(opt => {
+                {(cmsApply.specialisations?.length
+                  ? cmsApply.specialisations
+                  : [
+                      'Vedic Astrology',
+                      'KP Astrology',
+                      'Nadi Astrology',
+                      'Lal Kitab',
+                      'Tarot',
+                      'Numerology',
+                      'Palmistry',
+                      'Vastu',
+                      'Face Reading',
+                      'Reiki',
+                      'Angel Reading',
+                      'Prashna',
+                      'Psychic Reading',
+                      'Pendulum Dowsing',
+                      'Other',
+                    ]
+                ).map(specOpt => {
+                  const opt = { v: specOpt, l: specOpt };
                   const checked = specialisations.includes(opt.v);
                   return (
                     <label key={opt.v} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', background: checked ? '#fef3ee' : 'transparent', color: checked ? '#b45309' : '#111827', fontSize: '13px', fontWeight: checked ? '600' : '400' }}>
@@ -2301,9 +2591,6 @@ function CandidateApplyPortal() {
                         onChange={() => {
                           setSpecialisations(prev => {
                             const next = checked ? prev.filter(s => s !== opt.v) : [...prev, opt.v];
-                            if (!checked && next.length === 1 && opt.v !== 'Other') {
-                              setStrongestConsultationArea(opt.v);
-                            }
                             return next;
                           });
                         }}
@@ -2324,9 +2611,6 @@ function CandidateApplyPortal() {
                     value={otherSpecialisation}
                     onChange={e => {
                       setOtherSpecialisation(e.target.value);
-                      if (strongestConsultationArea.includes('(Other)') || strongestConsultationArea === 'Other') {
-                        setStrongestConsultationArea(e.target.value.trim() ? `${e.target.value.trim()} (Other)` : 'Other');
-                      }
                     }}
                     onClick={e => e.stopPropagation()}
                     style={{ width: '100%', fontSize: '12px', padding: '6px 10px', borderRadius: '6px', border: '1px solid #d1d5db', outline: 'none' }}
@@ -2342,6 +2626,60 @@ function CandidateApplyPortal() {
           document.body
         )}
 
+        {/* ── Ashtadigbandhana Remedies Portal Dropdown ── */}
+        {typeof window !== 'undefined' && areaOpen && createPortal(
+          <div style={{ position: 'absolute', ...areaPos, zIndex: 99999 }}>
+            <div style={{ background: '#ffffff', borderRadius: '12px', overflow: 'hidden', border: '1px solid #e5e7eb', boxShadow: '0 20px 60px rgba(0,0,0,0.18)' }}>
+              <div style={{ padding: '8px 12px', borderBottom: '1px solid #f3f4f6', background: '#f9fafb' }}>
+                <p style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280' }}>SELECT ALL ASHTADIGBANDHANA REMEDIES THAT APPLY</p>
+              </div>
+              <div style={{ maxHeight: '340px', overflowY: 'auto', padding: '6px' }}>
+                {(() => {
+                  const areaField = (cmsApply.formSections || [])
+                    .flatMap((s) => s.fields || [])
+                    .find((f) => f.id === 'strongestAreas');
+                  const portalItems =
+                    areaField?.optionsSource === 'remedies_api'
+                      ? remedyAreaOptions
+                      : areaField?.optionsSource === 'custom' && (areaField.options || []).length > 0
+                      ? (areaField.options || []).map((o) => ({ name: o, direction: '' }))
+                      : (cmsApply.strongestAreas || []).length > 0
+                      ? (cmsApply.strongestAreas || []).map((o) => ({ name: o, direction: '' }))
+                      : remedyAreaOptions;
+                  return portalItems.map((opt) => {
+                  const checked = strongestConsultationAreas.includes(opt.name);
+                  return (
+                    <label key={opt.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', background: checked ? '#fef3ee' : 'transparent', color: checked ? '#b45309' : '#111827', fontSize: '13px', fontWeight: checked ? '600' : '400' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setStrongestConsultationAreas(prev =>
+                              checked ? prev.filter(a => a !== opt.name) : [...prev, opt.name]
+                            )
+                          }
+                          style={{ width: '15px', height: '15px', accentColor: '#b45309', flexShrink: 0 }}
+                        />
+                        {opt.name}
+                      </span>
+                      {opt.direction ? (
+                        <span style={{ fontSize: '11px', fontWeight: '600', color: '#b45309' }}>{opt.direction}</span>
+                      ) : null}
+                    </label>
+                  );
+                  });
+                })()}
+              </div>
+              <div style={{ padding: '8px 12px', borderTop: '1px solid #f3f4f6', display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="button" onClick={() => setAreaOpen(false)}
+                  style={{ fontSize: '12px', fontWeight: '600', color: '#b45309', padding: '4px 12px', borderRadius: '6px', border: 'none', background: '#fef3ee', cursor: 'pointer' }}>Done ✓</button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
         {/* ── Language Portal Dropdown ── */}
         {typeof window !== 'undefined' && langOpen && createPortal(
           <div style={{ position: 'absolute', ...langPos, zIndex: 99999 }}>
@@ -2350,7 +2688,10 @@ function CandidateApplyPortal() {
                 <p style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280' }}>SELECT LANGUAGES</p>
               </div>
               <div style={{ padding: '6px' }}>
-                {['Hindi', 'English', 'Tamil', 'Telugu', 'Bengali', 'Sanskrit', 'Marathi', 'Kannada', 'Malayalam', 'Gujarati'].map(lang => {
+                {(cmsApply.consultationLanguages?.length
+                  ? cmsApply.consultationLanguages.filter((l) => l !== 'Other')
+                  : ['Hindi', 'English', 'Tamil', 'Telugu', 'Bengali', 'Sanskrit', 'Marathi', 'Kannada', 'Malayalam', 'Gujarati']
+                ).map(lang => {
                   const checked = selectedLanguages.includes(lang);
                   return (
                     <label key={lang} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', background: checked ? '#fef3ee' : 'transparent', color: checked ? '#b45309' : '#111827', fontSize: '13px', fontWeight: checked ? '600' : '400' }}>
@@ -2377,8 +2718,8 @@ function CandidateApplyPortal() {
           document.body
         )}
 
-        {/* STEP 2: Vedic Theory Assessment with Dynamic Questions & AI Score Config */}
-        {!isDisqualified && currentStep === 2 && (
+        {/* [DISABLED] Steps 2–4 (Vedic Theory Assessment, Blind Kundali Case & AI Interview) disabled to match 1-step mobile onboarding */}
+        {false && !isDisqualified && currentStep === 2 && (
           <div className="card-elevated p-6 md:p-8 space-y-6 animate-slide-up">
             {/* Header */}
             <div className="border-b border-border pb-4 flex items-center justify-between flex-wrap gap-3">
@@ -2669,8 +3010,8 @@ function CandidateApplyPortal() {
           </div>
         )}
 
-        {/* STEP 3: Kundali Blind Case Study */}
-        {!isDisqualified && currentStep === 3 && (
+        {/* [DISABLED] STEP 3: Kundali Blind Case Study */}
+        {false && !isDisqualified && currentStep === 3 && (
           <div className="card-elevated p-6 md:p-8 space-y-6 animate-slide-up">
             <div className="border-b border-border pb-4">
               <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
@@ -2835,8 +3176,8 @@ function CandidateApplyPortal() {
           </div>
         )}
 
-        {/* STEP 4: Interactive AI Voice / Chat Screening Interview */}
-        {!isDisqualified && currentStep === 4 && (
+        {/* [DISABLED] STEP 4: Interactive AI Voice / Chat Screening Interview */}
+        {false && !isDisqualified && currentStep === 4 && (
           <div className="card-elevated p-6 md:p-8 space-y-6 animate-slide-up">
             <div className="border-b border-border pb-4 flex items-center justify-between flex-wrap gap-2">
               <div>
@@ -3009,111 +3350,88 @@ function CandidateApplyPortal() {
           </div>
         )}
 
-        {/* STEP 5: In Process / Under Review Confirmation Screen */}
-        {!isDisqualified && currentStep === 5 && (
+        {/* STEP 5: Direct Onboarding Submitted Confirmation Screen (matching mobile app) */}
+        {currentStep === 5 && (
           <div className="card-elevated p-8 md:p-12 text-center space-y-6 animate-slide-up border-2 border-primary/30">
             <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/60 border-2 border-amber-300 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto shadow-md">
-              <Clock size={32} />
+              <CheckCircle2 size={34} />
             </div>
 
             <div className="space-y-2">
               <span className="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                Application Status: In Process / Under Human Review
+                {cmsApply.texts?.confirmationBadge || 'Application Status: In Process / Under Human Review'}
               </span>
               <h2 className="text-2xl font-bold text-foreground mt-3">
-                {name ? `${name} Ji · ` : ''}{t.submissionTitle}
+                {name ? `${name} Ji · ` : ''}{cmsApply.texts?.confirmationTitle || 'Application Submitted Successfully!'}
               </h2>
               <p className="text-sm text-muted-foreground max-w-lg mx-auto">
-                {t.submissionDesc}
+                {(cmsApply.texts?.confirmationDesc || 'Thank you, {name} Ji. Your personal details and documents have been securely submitted for administrative verification.').replace(/\{name\}/g, name || 'Candidate')}
               </p>
             </div>
 
-            {/* Scorecard Summary with Dynamic Threshold Calculation */}
-            {(() => {
-              const totalW = (Number(theoryWeight) || 35) + (Number(chartWeight) || 25) + (Number(interviewWeight) || 40);
-              const compositeScore = Math.round(
-                (theoryScore * ((Number(theoryWeight) || 35) / totalW)) +
-                (chartScore * ((Number(chartWeight) || 25) / totalW)) +
-                ((aiInterviewEvaluation?.totalScore || 88) * ((Number(interviewWeight) || 40) / totalW))
-              );
-              const meetsThreshold = compositeScore >= passingThreshold;
+            {/* Onboarding Request Summary Card */}
+            <div className="max-w-xl mx-auto p-5 rounded-2xl bg-card border border-primary/30 space-y-4">
+              <div>
+                <p className="text-2xs font-extrabold uppercase tracking-widest text-muted-foreground">
+                  {cmsApply.texts?.confirmationStatusTitle || 'Onboarding Request Status'}
+                </p>
+                <p className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">
+                  {cmsApply.texts?.confirmationStatusValue || 'Pending Admin Review'}
+                </p>
+              </div>
 
-              return (
-                <div className="max-w-xl mx-auto space-y-3 text-left">
-                  <div className={`p-4 rounded-xl border flex items-center justify-between flex-wrap gap-2 ${
-                    meetsThreshold 
-                      ? 'bg-emerald-500/10 border-emerald-500/30' 
-                      : 'bg-amber-500/10 border-amber-500/30'
-                  }`}>
-                    <div>
-                      <p className="text-2xs font-bold uppercase tracking-wider text-muted-foreground">Overall Composite AI Score</p>
-                      <p className="text-2xl font-extrabold text-foreground mt-0.5">{compositeScore} / 100</p>
-                    </div>
-                    <div className="text-right">
-                      <span className={`text-xs font-bold px-3 py-1 rounded-full border inline-flex items-center gap-1 ${
-                        meetsThreshold 
-                          ? 'bg-emerald-100 dark:bg-emerald-950/60 border-emerald-300 text-emerald-800 dark:text-emerald-300' 
-                          : 'bg-amber-100 dark:bg-amber-950/60 border-amber-300 text-amber-800 dark:text-amber-300'
-                      }`}>
-                        {meetsThreshold ? <CheckCircle2 size={13} /> : <Clock size={13} />}
-                        {meetsThreshold ? `AI Qualified (≥ ${passingThreshold}%)` : `Review Required (< ${passingThreshold}%)`}
-                      </span>
-                      <p className="text-2xs text-muted-foreground mt-1">
-                        Mode: {isCuratedMode ? 'Curated Bank' : 'AI Dynamic Random'} ({questionsList.length} Qs)
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3.5 rounded-xl bg-card border border-border">
-                      <p className="text-2xs text-muted-foreground font-semibold uppercase">Theory ({theoryWeight}%)</p>
-                      <p className="text-lg font-bold text-foreground mt-1">{theoryScore} / 100</p>
-                      <p className="text-2xs text-emerald-600 font-semibold mt-0.5">{questionsList.length} Questions</p>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-card border border-border">
-                      <p className="text-2xs text-muted-foreground font-semibold uppercase">Kundali Case ({chartWeight}%)</p>
-                      <p className="text-lg font-bold text-foreground mt-1">{chartScore} / 100</p>
-                      <p className="text-2xs text-emerald-600 font-semibold mt-0.5">Submitted</p>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-card border border-border">
-                      <p className="text-2xs text-muted-foreground font-semibold uppercase">AI Interview ({interviewWeight}%)</p>
-                      <p className="text-lg font-bold text-foreground mt-1">{aiInterviewEvaluation?.totalScore || 88} / 100</p>
-                      <p className="text-2xs text-emerald-600 font-semibold mt-0.5">GPT-4o Evaluated</p>
-                    </div>
-                  </div>
+              <div className="grid grid-cols-3 gap-3 pt-3 border-t border-border">
+                <div className="text-center">
+                  <p className="text-sm font-extrabold text-foreground">
+                    {aadhaarDocument ? '✓ Attached' : aadhaarNumber ? 'Provided' : 'Optional'}
+                  </p>
+                  <p className="text-2xs text-muted-foreground mt-0.5">Aadhaar KYC</p>
                 </div>
-              );
-            })()}
+                <div className="text-center border-x border-border">
+                  <p className="text-sm font-extrabold text-foreground">
+                    {panDocument ? '✓ Attached' : panNumber ? 'Provided' : 'Optional'}
+                  </p>
+                  <p className="text-2xs text-muted-foreground mt-0.5">PAN KYC</p>
+                </div>
+                <div className="text-center">
+                  <p className="text-sm font-extrabold text-foreground">
+                    {otherDocuments.length} Uploaded
+                  </p>
+                  <p className="text-2xs text-muted-foreground mt-0.5">Certificates</p>
+                </div>
+              </div>
+            </div>
 
             {/* What Happens Next Section */}
-            <div className="p-5 rounded-xl bg-muted/30 border border-border max-w-xl mx-auto text-left space-y-2 text-xs text-muted-foreground">
+            <div className="p-5 rounded-xl bg-muted/30 border border-border max-w-xl mx-auto text-left space-y-2.5 text-xs text-muted-foreground">
               <h4 className="font-bold text-foreground text-sm flex items-center gap-1.5">
                 <ShieldCheck size={16} className="text-primary" />
-                What happens next?
+                {cmsApply.texts?.whatHappensNextTitle || 'What happens next?'}
               </h4>
-              <p>
-                1. Our manual verification panel will review your chart interpretations and verify your credentials.
-              </p>
-              <p>
-                2. You will receive an official approval email at <strong className="text-foreground">{email}</strong> once your verified profile is activated.
-              </p>
-              <p>
-                3. You will then be able to log in to the <strong>Astrologer Dashboard</strong> using your registered credentials.
-              </p>
+              {(cmsApply.texts?.whatHappensNextSteps?.length
+                ? cmsApply.texts.whatHappensNextSteps
+                : [
+                    'Your credentials, identity documents, and submitted details have been forwarded directly to the Admin Panel.',
+                    `The administrator will review your application and approve or decline your onboarding request via email (${email}).`,
+                    `Once accepted, your account is onboarded (offline by default). Sign in with ${phoneCountryCode} ${phone} to toggle online in your Astrologer Dashboard.`,
+                  ]
+              ).map((stepText, idx) => (
+                <p key={idx}>
+                  {idx + 1}. {stepText}
+                </p>
+              ))}
             </div>
 
             <div className="pt-2">
               <p className="text-2xs text-muted-foreground">
-                {t.appRefLabel}: <strong className="font-mono text-foreground">{applicationRefId}</strong>
+                {cmsApply.texts?.referencePrefix || t.appRefLabel}: <strong className="font-mono text-foreground">{applicationRefId}</strong>
               </p>
               <div className="mt-4">
                 <Link
                   href="/"
                   className="btn-secondary text-xs py-2 px-5 inline-flex items-center gap-1.5"
                 >
-                  {t.btnReturnHome}
+                  {cmsApply.texts?.returnHomeLabel || t.btnReturnHome}
                 </Link>
               </div>
             </div>

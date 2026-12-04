@@ -112,6 +112,11 @@ export default function ReviewDetailPanel({ candidate, onUpdateCandidate }: Revi
                     {s}
                   </span>
                 ))}
+                {candidate.strongestAreas?.map(area => (
+                  <span key={`detail-area-${area}`} className="text-xs font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full border border-primary/20">
+                    {area}
+                  </span>
+                ))}
               </div>
             </div>
           </div>

@@ -4,8 +4,9 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ArrowRight, Play, ChevronDown, Bot, Sparkles } from 'lucide-react';
 import AshtaDigbandhanaWheel from '@/components/AshtaDigbandhanaWheel';
-import { HomepageContent } from '@/lib/cms';
+import { HomepageContent, defaultHomepageContent } from '@/lib/cms';
 import { useUserData } from '@/lib/useUserData';
+import AppDownloadButtons from '@/components/AppDownloadButtons';
 
 const stats = [
   { label: 'Happy Users', value: '2,50,000+' },
@@ -57,23 +58,25 @@ export default function HeroSection({ content }: HeroSectionProps) {
             >
               {/* Headline */}
               <div className="space-y-4">
-                <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-[44px] xl:text-5xl font-bold text-white tracking-normal leading-tight hero-text-glow max-w-xl">
-                  {content?.headline1 !== undefined ? content.headline1 : 'Discover Your'}
+                <h1 className="text-xl sm:text-3xl md:text-[34px] lg:text-[38px] xl:text-[42px] font-bold text-white tracking-normal leading-[1.22] hero-text-glow max-w-2xl">
+                  {content?.headline1 !== undefined
+                    ? content.headline1
+                    : defaultHomepageContent.hero.headline1}
                   {content?.headline2 && content.headline2.trim() ? (
-                    <span className="block text-gradient-gold">
+                    <span className="block text-gradient-gold mt-1">
                       {content.headline2}
                     </span>
                   ) : null}
                 </h1>
                 {content?.subtitle !== undefined ? (
                   Boolean(content.subtitle?.trim()) && (
-                    <p className="text-sm sm:text-base lg:text-lg text-white/80 leading-relaxed max-w-lg">
+                    <p className="text-xs sm:text-sm lg:text-[15px] text-white/85 font-semibold tracking-wider uppercase leading-relaxed max-w-xl">
                       {content.subtitle}
                     </p>
                   )
                 ) : (
-                  <p className="text-sm sm:text-base lg:text-lg text-white/80 leading-relaxed max-w-lg">
-                    Ancient Vedic wisdom meets modern precision. Get your personalized Kundli, sacred gemstone &amp; mantra recommendations, and consult expert astrologers — all in one platform.
+                  <p className="text-xs sm:text-sm lg:text-[15px] text-white/85 font-semibold tracking-wider uppercase leading-relaxed max-w-xl">
+                    {defaultHomepageContent.hero.subtitle}
                   </p>
                 )}
               </div>
@@ -106,6 +109,27 @@ export default function HeroSection({ content }: HeroSectionProps) {
                   />
                 </Link>
               </div>
+
+              {/* Mobile App Download Section */}
+              {(content?.showDownloadButtons ?? defaultHomepageContent.hero.showDownloadButtons) !== false && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold tracking-widest uppercase text-[#F2D184]">
+                    <span>
+                      {content?.downloadHeading || defaultHomepageContent.hero.downloadHeading}
+                    </span>
+                  </div>
+                  <div>
+                    <AppDownloadButtons
+                      androidTopText={content?.androidTopText || defaultHomepageContent.hero.androidTopText}
+                      androidTitle={content?.androidTitle || defaultHomepageContent.hero.androidTitle}
+                      androidUrl={content?.androidUrl || defaultHomepageContent.hero.androidUrl}
+                      iosTopText={content?.iosTopText || defaultHomepageContent.hero.iosTopText}
+                      iosTitle={content?.iosTitle || defaultHomepageContent.hero.iosTitle}
+                      iosUrl={content?.iosUrl || defaultHomepageContent.hero.iosUrl}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Stats */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4">

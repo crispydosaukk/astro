@@ -28,6 +28,9 @@ export async function POST(req: NextRequest) {
       // Optional Supporting Documents (Astro certificates, experience letters, etc.)
       otherDocuments = [],
       specialisations = ['Vedic Jyotish'],
+      strongestAreas,
+      strongestArea,
+      strongestConsultationArea,
       experience = '10+ years',
       bio = '',
       learningBackground = '',
@@ -67,6 +70,9 @@ export async function POST(req: NextRequest) {
       proctorLogs = [],
       isDisqualified = false,
       disqualificationReason = '',
+      // 100% Dynamic Custom Form Fields
+      customFields = [],
+      customFieldMap = {},
     } = body;
 
     if (!name || !phone) {
@@ -144,6 +150,29 @@ export async function POST(req: NextRequest) {
         }))
       : [];
 
+    const rawStrongest = strongestAreas ?? strongestConsultationArea ?? strongestArea;
+    const normalizedStrongestAreas: string[] = Array.isArray(rawStrongest)
+      ? rawStrongest.map((v: any) => String(v || '').trim()).filter(Boolean)
+      : typeof rawStrongest === 'string' && rawStrongest.trim()
+      ? rawStrongest.split(',').map((s: string) => s.trim()).filter(Boolean)
+      : [];
+    const strongestAreaText = normalizedStrongestAreas.join(', ');
+
+    const normalizedCustomFields = Array.isArray(customFields)
+      ? customFields.slice(0, 40).map((cf: any) => ({
+          fieldId: String(cf.fieldId || cf.id || ''),
+          sectionId: String(cf.sectionId || ''),
+          sectionTitle: String(cf.sectionTitle || ''),
+          label: String(cf.label || cf.fieldId || ''),
+          type: String(cf.type || 'text'),
+          value:
+            typeof cf.value === 'string' && cf.value.length > 300000
+              ? cf.value.slice(0, 300000)
+              : cf.value ?? '',
+          fileName: cf.fileName ? String(cf.fileName) : undefined,
+        }))
+      : [];
+
     const applicationPayload = {
       id: effectiveId,
       name,
@@ -155,6 +184,9 @@ export async function POST(req: NextRequest) {
       campaignName: resolvedCampaignName || '',
       campaign: resolvedCampaignName || '',
       specialisations: Array.isArray(specialisations) ? specialisations : [specialisations],
+      strongestAreas: normalizedStrongestAreas,
+      strongestConsultationArea: normalizedStrongestAreas,
+      strongestArea: strongestAreaText,
       experience,
       bio,
       learningBackground,
@@ -170,6 +202,8 @@ export async function POST(req: NextRequest) {
       idProofNumber: idProofNumber || aadhaarNumber || panNumber || '',
       idProofDocument: safeIdProofDoc || safeAadhaarDoc || safePanDoc,
       otherDocuments: safeOtherDocs,
+      customFields: normalizedCustomFields,
+      customFieldMap: customFieldMap && typeof customFieldMap === 'object' ? customFieldMap : {},
       languages,
       aiScore: isDisqualified ? 0 : overallScore,
       theoryScore: safeTheory,
@@ -215,6 +249,9 @@ export async function POST(req: NextRequest) {
       applicationData: {
         learningBackground,
         courseDetails,
+        strongestAreas: normalizedStrongestAreas,
+        strongestConsultationArea: normalizedStrongestAreas,
+        strongestArea: strongestAreaText,
         idProofType,
         idProofNumber: idProofNumber || aadhaarNumber || panNumber || '',
         aadhaarNumber: aadhaarNumber || (idProofType === 'aadhaar' ? idProofNumber : '') || '',
@@ -222,6 +259,8 @@ export async function POST(req: NextRequest) {
         panNumber: panNumber || (idProofType === 'pan' ? idProofNumber : '') || '',
         panDocument: safePanDoc,
         otherDocuments: safeOtherDocs,
+        customFields: normalizedCustomFields,
+        customFieldMap: customFieldMap && typeof customFieldMap === 'object' ? customFieldMap : {},
         theoryScore: safeTheory,
         chartCaseScore: safeChart,
         aiInterviewScore: safeInterview,
@@ -289,6 +328,9 @@ export async function POST(req: NextRequest) {
             speciality: specialisations[0] || 'Vedic Astrology',
             skills: Array.isArray(specialisations) ? specialisations.join(', ') : (specialisations || 'Vedic Astrology'),
             specialisations: Array.isArray(specialisations) ? specialisations : [specialisations || 'Vedic Astrology'],
+            strongestAreas: normalizedStrongestAreas,
+            strongestConsultationArea: normalizedStrongestAreas,
+            strongestArea: strongestAreaText,
             experience: experience || '5+ Years',
             about: bio || '',
             bio: bio || '',
@@ -307,6 +349,8 @@ export async function POST(req: NextRequest) {
             panDocument: safePanDoc,
             panFileName: panFileName || 'PAN_Document',
             otherDocuments: safeOtherDocs,
+            customFields: normalizedCustomFields,
+            customFieldMap: customFieldMap && typeof customFieldMap === 'object' ? customFieldMap : {},
             aiScore: overallScore,
             createdAt: new Date().toISOString(),
             appliedAt: new Date().toISOString(),
@@ -357,6 +401,7 @@ export async function POST(req: NextRequest) {
                   <ul style="margin: 0; padding-left: 20px; color: #334155; font-size: 14px; line-height: 1.8;">
                     <li><strong>Application ID:</strong> ${effectiveId}</li>
                     <li><strong>Specialisation:</strong> ${Array.isArray(specialisations) ? specialisations.join(', ') : specialisations}</li>
+                    ${strongestAreaText ? `<li><strong>Strongest Consultation Area(s) (Ashtadigbandhana):</strong> ${strongestAreaText}</li>` : ''}
                     <li><strong>Theory Assessment:</strong> Completed (${theoryScore}/100)</li>
                     <li><strong>Kundali Chart Case:</strong> Completed (${chartCaseScore}/100)</li>
                     <li><strong>AI Screening Interview:</strong> Completed (${aiInterviewScore}/100)</li>

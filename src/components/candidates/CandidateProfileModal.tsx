@@ -418,6 +418,23 @@ export default function CandidateProfileModal({
                       </span>
                     ))}
                   </div>
+                  {contact.strongestAreas && contact.strongestAreas.length > 0 && (
+                    <div className="pt-2">
+                      <span className="text-2xs font-bold uppercase tracking-wider text-muted-foreground block mb-1">
+                        Strongest Consultation Area(s) (Ashtadigbandhana)
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {contact.strongestAreas.map((area, idx) => (
+                          <span
+                            key={`modal-area-${idx}`}
+                            className="text-xs font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full border border-primary/20"
+                          >
+                            {area}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <p className="text-xs text-muted-foreground leading-relaxed pt-1">
                     {contact.profileSummary}
                   </p>

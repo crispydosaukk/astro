@@ -33,6 +33,26 @@ export interface ComprehensiveServicesSection {
   items: CoreServiceItem[];
 }
 
+export interface WelcomePopupConfig {
+  enabled: boolean;
+  badge: string;
+  titleTop: string;
+  titleBrand: string;
+  quote: string;
+  subtextLine1: string;
+  subtextLine2: string;
+  websiteUrl: string;
+  offerTitle: string;
+  offerSubtitle: string;
+  showWheel: boolean;
+  androidTopText: string;
+  androidTitle: string;
+  androidUrl: string;
+  iosTopText: string;
+  iosTitle: string;
+  iosUrl: string;
+}
+
 export interface HomepageContent {
   hero: {
     headline1: string;
@@ -40,8 +60,17 @@ export interface HomepageContent {
     subtitle: string;
     primaryBtnText: string;
     secondaryBtnText: string;
+    downloadHeading?: string;
+    showDownloadButtons?: boolean;
+    androidTopText?: string;
+    androidTitle?: string;
+    androidUrl?: string;
+    iosTopText?: string;
+    iosTitle?: string;
+    iosUrl?: string;
     stats: { value: string; label: string }[];
   };
+  welcomePopup?: WelcomePopupConfig;
   services: {
     tagline: string;
     title: string;
@@ -72,18 +101,47 @@ export interface HomepageContent {
 
 export const defaultHomepageContent: HomepageContent = {
   hero: {
-    headline1: 'Discover Your',
-    headline2: 'Cosmic Destiny',
+    headline1: '“The Most Guarded Secrets of Ancient Astrological Remedies —',
+    headline2: 'Now Decoded for You for the First time.”',
     subtitle:
-      'Ancient Vedic wisdom meets modern precision. Get your personalized Kundli, sacred gemstone & mantra recommendations, and consult expert astrologers — all in one platform.',
+      'SOMETIMES, THE SIMPLEST REMEDY CAN BE THE BEGINNING OF A LIFE-CHANGING JOURNEY. GO BEYOND PREDICTIONS. TRANSFORM YOUR LIVES.',
     primaryBtnText: '✦ Get Free Kundli',
     secondaryBtnText: 'Talk to Astrologer',
+    downloadHeading: '📲 DOWNLOAD ASTROPARIHAR',
+    showDownloadButtons: true,
+    androidTopText: 'GET IT ON',
+    androidTitle: 'Google Play',
+    androidUrl: 'https://play.google.com/store/apps/details?id=com.astroparihar.app',
+    iosTopText: 'DOWNLOAD ON THE',
+    iosTitle: 'App Store',
+    iosUrl: 'https://apps.apple.com/app/astroparihar',
     stats: [
       { value: '2,50,000+', label: 'Happy Users' },
       { value: '500+', label: 'Expert Astrologers' },
       { value: '18,00,000+', label: 'Reports Generated' },
       { value: '42+', label: 'Countries' },
     ],
+  },
+  welcomePopup: {
+    enabled: true,
+    badge: '✦ A PERSONAL INVITATION',
+    titleTop: "You're invited to",
+    titleBrand: 'AstroParihar',
+    quote:
+      '“The Most Guarded Secrets of Ancient Astrological Remedies — Now Decoded for You for the First time.”',
+    subtextLine1:
+      'SOMETIMES, THE SIMPLEST REMEDY CAN BE THE BEGINNING OF A LIFE-CHANGING JOURNEY.',
+    subtextLine2: 'GO BEYOND PREDICTIONS. TRANSFORM YOUR LIVES.',
+    websiteUrl: 'www.astroparihar.com',
+    offerTitle: 'Your first 5 chats are free',
+    offerSubtitle: 'Our gift to you when you join the app',
+    showWheel: true,
+    androidTopText: 'GET IT ON',
+    androidTitle: 'Google Play',
+    androidUrl: 'https://play.google.com/store/apps/details?id=com.astroparihar.app',
+    iosTopText: 'DOWNLOAD ON THE',
+    iosTitle: 'App Store',
+    iosUrl: 'https://apps.apple.com/app/astroparihar',
   },
   services: {
     tagline: 'Our Remedies',
@@ -354,6 +412,10 @@ function mergeHomepageData(data: Partial<HomepageContent>): HomepageContent {
       ...defaultHomepageContent.hero,
       ...(data.hero || {}),
       stats: data.hero?.stats || defaultHomepageContent.hero.stats,
+    },
+    welcomePopup: {
+      ...defaultHomepageContent.welcomePopup!,
+      ...(data.welcomePopup || {}),
     },
     services: mergedServices,
     comprehensiveServices: mergedComprehensiveServices,

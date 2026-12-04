@@ -127,6 +127,22 @@ export default function ReviewOverviewTab({ candidate }: ReviewOverviewTabProps)
           </div>
         </div>
 
+        {candidate.strongestAreas && candidate.strongestAreas.length > 0 && (
+          <div className="pt-2 border-t border-border">
+            <span className="text-muted-foreground uppercase font-bold text-2xs">Strongest Consultation Area(s) (Ashtadigbandhana):</span>
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {candidate.strongestAreas.map((area, idx) => (
+                <span
+                  key={`overview-area-${idx}`}
+                  className="text-xs font-semibold bg-primary/10 text-primary px-2.5 py-0.5 rounded-full border border-primary/20"
+                >
+                  {area}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         {candidate.bio && (
           <div className="pt-2 border-t border-border">
             <span className="text-muted-foreground uppercase font-bold text-2xs">Candidate Profile Bio:</span>
