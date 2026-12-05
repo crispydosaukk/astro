@@ -203,8 +203,8 @@ export async function POST(req: Request) {
       dob: userInfo?.dob || userData?.dob,
       tob: userInfo?.tob || userInfo?.time || userData?.tob || '12:00 PM',
       pob: userInfo?.pob || userInfo?.place || userData?.pob || 'New Delhi, India',
-      lat: userInfo?.lat || userData?.lat || '28.6139',
-      lon: userInfo?.lon || userData?.lon || '77.2090',
+      lat: userInfo?.lat || userData?.lat || '',
+      lon: userInfo?.lon || userData?.lon || '',
     };
 
     if (Array.isArray(messages) && messages.length > 0) {

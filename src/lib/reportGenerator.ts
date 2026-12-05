@@ -1,4 +1,4 @@
-import { calculateAshtakootGunMilan, calculateBirthChartData } from '@/lib/vedicAstrologyEngine';
+import { calculateAshtakootGunMilan, calculateBirthChartData, resolveCityCoordinates } from '@/lib/vedicAstrologyEngine';
 import { getAIPromptSettings, AIPromptItem } from '@/lib/aiPromptSettings';
 import { getServerOpenAIApiKey, fetchWithOpenAIFallback } from '@/lib/aiConfig';
 import { safeParseAIJson } from '@/lib/aiResponseParser';
@@ -72,8 +72,13 @@ export async function generateReportDataInternal(
     const rawDob = details.dob || details.date || details.birthDate || '1995-01-01';
     const rawTime = details.time || details.tob || details.birthTime || '12:00 PM';
     const rawPlace = details.place || details.pob || details.birthPlace || 'India';
-    const lat = Number(details.lat) || 28.6139;
-    const lon = Number(details.lon) || 77.209;
+    const coords = resolveCityCoordinates(
+      rawPlace,
+      details.lat ? String(details.lat) : '',
+      details.lon ? String(details.lon) : ''
+    );
+    const lat = Number(coords.lat) || 28.6139;
+    const lon = Number(coords.lon) || 77.209;
 
     const chart = calculateBirthChartData(
       rawDob,
@@ -85,6 +90,7 @@ export async function generateReportDataInternal(
       details.gender || 'Male'
     );
 
+    const chartPlanetGem = chart.canonicalGemstone?.primary?.planet;
     reportJsonObj = {
       recommendationTitle: reportJsonObj?.recommendationTitle || 'Vedic Janam Kundli & Horoscope Reading',
       recommendationName: reportJsonObj?.recommendationName || `${userName}'s Personalized Vedic Chart Analysis`,
@@ -104,15 +110,34 @@ export async function generateReportDataInternal(
       yoga: chart.yoga,
       karana: chart.karana,
       ishtaDevata: chart.ishtaDevata,
+      canonicalGemstone: chart.canonicalGemstone,
+      sadeSati: (chart as any).sadeSati,
       doshas: (chart as any).doshas || reportJsonObj?.doshas,
       lalKitabRemedies: resolveLalKitabRemedies(chart),
       unifiedRemedies: [
-        resolveVedicRemedies({
-          domain: details.primaryConcern || type,
-          planet: chart.dasha?.currentMahadasha,
-          dasha: chart.dasha?.currentMahadasha,
-          concern: details.primaryConcern || type,
-        }),
+        (() => {
+          const base = resolveVedicRemedies({
+            domain: details.primaryConcern || type,
+            planet: chartPlanetGem || chart.dasha?.currentMahadasha,
+            dasha: chart.dasha?.currentMahadasha,
+            concern: details.primaryConcern || type,
+          });
+          if (chart.canonicalGemstone?.primary) {
+            const p = chart.canonicalGemstone.primary;
+            return {
+              ...base,
+              gemstone: {
+                name: p.name,
+                caratWeight: p.caratWeight,
+                metal: p.metal,
+                finger: p.finger,
+                auspiciousDay: p.auspiciousDay,
+                mantra: p.mantra,
+              },
+            };
+          }
+          return base;
+        })(),
       ],
       engine: 'AstroParihar Vedic Ephemeris Engine',
     };
@@ -246,7 +271,11 @@ MANDATORY RULES:
 1. You MUST explicitly state that the native is born with ${verifiedLagna} Ascendant.
 2. DO NOT use Western Tropical sun sign dates (e.g. October birth date does NOT mean Libra Lagna). This is Vedic Sidereal (Nirayana) Astrology. The Lagna is strictly ${verifiedLagna}.
 3. NEVER state or imply a different Ascendant, Moon sign, or Dasha. Any response claiming a different Lagna is strictly forbidden.
-4. Your astrologicalAnalysis MUST interpret the genuine house placements of ${verifiedLagna} Lagna.`;
+4. Your astrologicalAnalysis MUST interpret the genuine house placements of ${verifiedLagna} Lagna.${
+          reportJsonObj?.canonicalGemstone?.primary
+            ? `\n5. CANONICAL GEMSTONE (RATNA GROUND TRUTH): For ${verifiedLagna} Ascendant, their verified Primary Gemstone is STRICTLY "${reportJsonObj.canonicalGemstone.primary.name}" (${reportJsonObj.canonicalGemstone.primary.planet} — ${reportJsonObj.canonicalGemstone.primary.caratWeight}, ${reportJsonObj.canonicalGemstone.primary.metal}, ${reportJsonObj.canonicalGemstone.primary.finger}). Strictly AVOID ${reportJsonObj.canonicalGemstone.avoidStones?.join(', ') || 'malefic dusthana gems'} (${reportJsonObj.canonicalGemstone.avoidReason}). NEVER recommend any contradicted stone.`
+            : ''
+        }`;
       }
 
       // Build User Prompt using Template Interpolation
@@ -332,7 +361,7 @@ MANDATORY RULES:
           body: JSON.stringify({
             model: preferredModel,
             messages: messagesPayload,
-            temperature: globalConfig.temperature || 0.7,
+            temperature: Math.min(Number(globalConfig.temperature ?? 0.2), 0.25),
             max_tokens: Math.max(globalConfig.maxTokens || 1800, 2500),
             response_format: { type: 'json_object' },
           }),
@@ -352,7 +381,7 @@ MANDATORY RULES:
             body: JSON.stringify({
               model: 'gpt-4o-mini',
               messages: messagesPayload,
-              temperature: globalConfig.temperature || 0.7,
+              temperature: 0.2,
               max_tokens: globalConfig.maxTokens || 1800,
               response_format: { type: 'json_object' },
             }),
@@ -389,7 +418,9 @@ MANDATORY RULES:
           'd9Planets',
           'yogas',
           'doshas',
+          'sadeSati',
           'ishtaDevata',
+          'canonicalGemstone',
         ]);
 
         // Merge dynamic outputs while protecting verified astronomical data
@@ -479,35 +510,34 @@ MANDATORY RULES:
   }
 
   if (isGemstone) {
+    const cg = reportJsonObj?.canonicalGemstone?.primary;
     const resolved = resolveVedicRemedies({
       concern: userQuery,
       domain: details.category || type,
       lagna: reportJsonObj?.ascendant,
       moonRashi: reportJsonObj?.moonSign,
+      planet: cg?.planet || reportJsonObj?.dasha?.currentMahadasha,
       dasha: reportJsonObj?.dasha ? `${reportJsonObj.dasha.currentMahadasha} - ${reportJsonObj.dasha.currentAntardasha}` : '',
       name: userName,
     });
-    const canonicalGem = resolved.gemstone;
-    if (!reportJsonObj.primaryGemstone || typeof reportJsonObj.primaryGemstone === 'string') {
-      reportJsonObj.primaryGemstone = {
-        name: typeof reportJsonObj.primaryGemstone === 'string' ? reportJsonObj.primaryGemstone : canonicalGem.name,
-        caratWeight: canonicalGem.caratWeight,
-        metal: canonicalGem.metal,
-        wearingFinger: canonicalGem.finger,
-        auspiciousDay: canonicalGem.auspiciousDay,
-        consecrationMantra: canonicalGem.mantra,
-      };
-    } else if (typeof reportJsonObj.primaryGemstone === 'object') {
-      if (!reportJsonObj.primaryGemstone.consecrationMantra) {
-        reportJsonObj.primaryGemstone.consecrationMantra = canonicalGem.mantra;
-      }
-      if (!reportJsonObj.primaryGemstone.wearingFinger) {
-        reportJsonObj.primaryGemstone.wearingFinger = canonicalGem.finger;
-      }
-      if (!reportJsonObj.primaryGemstone.auspiciousDay) {
-        reportJsonObj.primaryGemstone.auspiciousDay = canonicalGem.auspiciousDay;
-      }
-    }
+    const canonicalGem = cg
+      ? {
+          name: cg.name,
+          caratWeight: cg.caratWeight,
+          metal: cg.metal,
+          finger: cg.finger,
+          auspiciousDay: cg.auspiciousDay,
+          mantra: cg.mantra,
+        }
+      : resolved.gemstone;
+    reportJsonObj.primaryGemstone = {
+      name: canonicalGem.name,
+      caratWeight: canonicalGem.caratWeight,
+      metal: canonicalGem.metal,
+      wearingFinger: canonicalGem.finger,
+      auspiciousDay: canonicalGem.auspiciousDay,
+      consecrationMantra: canonicalGem.mantra,
+    };
   }
 
   if (isIshtaDevata) {

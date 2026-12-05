@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { getPricingSettings } from '@/lib/settings';
-import { calculateBirthChartData, formatChartSummaryForAI } from '@/lib/vedicAstrologyEngine';
+import { calculateBirthChartData, formatChartSummaryForAI, resolveCityCoordinates } from '@/lib/vedicAstrologyEngine';
 import { resolveVedicRemedies, generate48DayRemedyProtocol } from '@/lib/vedicRemediesEngine';
 
 export const dynamic = 'force-dynamic';
@@ -83,12 +83,13 @@ export async function POST(req: NextRequest) {
     // 3. Synthesize Authentic Janam Kundli & 8-Fold Sacred Parihara Plan
     let birthChart: any = null;
     try {
+      const coords = resolveCityCoordinates(place, body.lat, body.lon);
       birthChart = calculateBirthChartData(
         dob,
         time,
         place,
-        '28.6139',
-        '77.2090',
+        coords.lat,
+        coords.lon,
         name || 'Devotee',
         gender
       );
@@ -96,10 +97,12 @@ export async function POST(req: NextRequest) {
       console.warn('Error calculating birth chart for parihara plan:', e);
     }
 
+    const cgPrimary = birthChart?.canonicalGemstone?.primary;
     const resolvedRemedies = resolveVedicRemedies({
       concern: primaryConcern,
       lagna: birthChart?.ascendant || 'Aries',
       moonRashi: birthChart?.moonSign || 'Taurus',
+      planet: cgPrimary?.planet || birthChart?.dasha?.currentMahadasha,
       dasha: birthChart ? `${birthChart.dasha.currentMahadasha} - ${birthChart.dasha.currentAntardasha}` : 'Jupiter Mahadasha',
       name: name || 'Devotee',
     });
@@ -182,11 +185,11 @@ export async function POST(req: NextRequest) {
           number: 5,
           category: 'Ratna / Gemstone (रत्न धारण)',
           direction: 'South (S)',
-          gemstoneName: resolvedRemedies.gemstone.name,
-          weightRatti: resolvedRemedies.gemstone.caratWeight,
-          recommendedMetal: resolvedRemedies.gemstone.metal,
-          wearingFinger: resolvedRemedies.gemstone.finger,
-          consecrationDay: resolvedRemedies.gemstone.auspiciousDay,
+          gemstoneName: cgPrimary?.name || resolvedRemedies.gemstone.name,
+          weightRatti: cgPrimary?.caratWeight || resolvedRemedies.gemstone.caratWeight,
+          recommendedMetal: cgPrimary?.metal || resolvedRemedies.gemstone.metal,
+          wearingFinger: cgPrimary?.finger || resolvedRemedies.gemstone.finger,
+          consecrationDay: cgPrimary?.auspiciousDay || resolvedRemedies.gemstone.auspiciousDay,
           benefits: 'Magnifies functional benefic planetary rays and restores vitality, prosperity and decision-making.',
         },
         {

@@ -7,6 +7,7 @@ import {
 } from '@/lib/vedicRemediesEngine';
 import {
   calculateBirthChartData,
+  resolveCityCoordinates,
   formatChartSummaryForAI,
   extractBirthDetailsFromText,
   analyzeInquiryEvidence,
@@ -646,12 +647,17 @@ export async function runUnifiedAiConsultation(input: UnifiedAiConsultationInput
   let chart: ReturnType<typeof calculateBirthChartData> | null = null;
   if (birthInfo.dob) {
     try {
+      const coords = resolveCityCoordinates(
+        birthInfo.pob || 'New Delhi, India',
+        birthInfo.lat,
+        birthInfo.lon
+      );
       chart = calculateBirthChartData(
         birthInfo.dob,
         birthInfo.tob || '12:00 PM',
         birthInfo.pob || 'New Delhi, India',
-        birthInfo.lat || '28.6139',
-        birthInfo.lon || '77.2090',
+        coords.lat,
+        coords.lon,
         birthInfo.name,
         birthInfo.gender,
         targetEvaluationDate

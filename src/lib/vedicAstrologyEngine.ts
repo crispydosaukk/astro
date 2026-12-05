@@ -289,12 +289,40 @@ export const CANONICAL_CITY_COORDINATES: Record<string, { lat: string; lon: stri
   tirupati: { lat: '13.6288', lon: '79.4192' },
   salem: { lat: '11.6643', lon: '78.1460' },
   surat: { lat: '21.1702', lon: '72.8311' },
+  cherukupalli: { lat: '16.0354', lon: '80.7204' },
+  bapatla: { lat: '15.9044', lon: '80.4675' },
+  tenali: { lat: '16.2428', lon: '80.6400' },
+  repalle: { lat: '16.0175', lon: '80.8295' },
+  amaravati: { lat: '16.5131', lon: '80.5165' },
+  nellore: { lat: '14.4426', lon: '79.9865' },
+  ongole: { lat: '15.5057', lon: '80.0499' },
+  kakinada: { lat: '16.9891', lon: '82.2475' },
+  rajahmundry: { lat: '17.0005', lon: '81.8040' },
+  eluru: { lat: '16.7107', lon: '81.0952' },
+  machilipatnam: { lat: '16.1875', lon: '81.1389' },
+  kurnool: { lat: '15.8281', lon: '78.0373' },
+  anantapur: { lat: '14.6819', lon: '77.6006' },
+  kadapa: { lat: '14.4673', lon: '78.8242' },
+  karimnagar: { lat: '18.4386', lon: '79.1288' },
+  nizamabad: { lat: '18.6725', lon: '78.0941' },
+  khammam: { lat: '17.2473', lon: '80.1514' },
   london: { lat: '51.5074', lon: '-0.1278' },
   'new york': { lat: '40.7128', lon: '-74.0060' },
   dubai: { lat: '25.2048', lon: '55.2708' },
   singapore: { lat: '1.3521', lon: '103.8198' },
   toronto: { lat: '43.6532', lon: '-79.3832' },
   sydney: { lat: '-33.8688', lon: '151.2093' },
+};
+
+const CANONICAL_STATE_COORDINATES: Record<string, { lat: string; lon: string }> = {
+  'andhra pradesh': { lat: '15.9129', lon: '79.7400' },
+  andhrapradesh: { lat: '15.9129', lon: '79.7400' },
+  telangana: { lat: '18.1124', lon: '79.0193' },
+  'tamil nadu': { lat: '11.1271', lon: '78.6569' },
+  tamilnadu: { lat: '11.1271', lon: '78.6569' },
+  karnataka: { lat: '15.3173', lon: '75.7139' },
+  kerala: { lat: '10.8505', lon: '76.2711' },
+  maharashtra: { lat: '19.7515', lon: '75.7139' },
 };
 
 export function resolveCityCoordinates(
@@ -306,8 +334,29 @@ export function resolveCityCoordinates(
     return { lat: fallbackLat || '28.6139', lon: fallbackLon || '77.2090' };
   }
   const clean = cityName.toLowerCase().trim();
-  for (const [key, coords] of Object.entries(CANONICAL_CITY_COORDINATES)) {
-    if (clean === key || clean.includes(key) || key.includes(clean)) {
+  const primarySegment = clean.split(',')[0].trim();
+
+  // Check city names first so specific town/city always beats state fallback (e.g. "Cherukupalli, Andhra Pradesh")
+  const cityEntries = Object.entries(CANONICAL_CITY_COORDINATES).sort(
+    (a, b) => b[0].length - a[0].length
+  );
+  for (const [key, coords] of cityEntries) {
+    if (
+      clean === key ||
+      primarySegment === key ||
+      clean.includes(key) ||
+      (primarySegment.length >= 4 && key.includes(primarySegment))
+    ) {
+      return coords;
+    }
+  }
+
+  // State-level centroid fallback only when no specific city matched
+  const stateEntries = Object.entries(CANONICAL_STATE_COORDINATES).sort(
+    (a, b) => b[0].length - a[0].length
+  );
+  for (const [key, coords] of stateEntries) {
+    if (clean === key || clean.includes(key)) {
       return coords;
     }
   }
@@ -324,13 +373,13 @@ export function parseBirthDateTimeToUTC(dob: string, tob: string, lon?: number, 
 
   if (dob) {
     const clean = dob.trim().split('T')[0];
-    const dmy = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    const dmy = clean.match(/^(\d{1,2})[\/\-\.\s]+(\d{1,2})[\/\-\.\s]+(\d{4})$/);
     if (dmy) {
       day = parseInt(dmy[1], 10);
       month = parseInt(dmy[2], 10) - 1;
       year = parseInt(dmy[3], 10);
     } else {
-      const ymd = clean.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+      const ymd = clean.match(/^(\d{4})[\/\-\.\s]+(\d{1,2})[\/\-\.\s]+(\d{1,2})$/);
       if (ymd) {
         year = parseInt(ymd[1], 10);
         month = parseInt(ymd[2], 10) - 1;
@@ -2424,6 +2473,52 @@ export function calculateBirthChartData(
 
   const currentYear = new Date().getFullYear();
 
+  // Compute live Shani Sade Sati status against Saturn's current sidereal sign
+  let sadeSati = {
+    active: false,
+    phase: 'Absent',
+    transitSaturnSign: 'Pisces (Meena)',
+    summary: 'No active Shani Sade Sati currently.',
+  };
+  try {
+    const nowTime = Astronomy.MakeTime(new Date());
+    const nowAyana = getLahiriAyanamsha(nowTime);
+    const satVec = Astronomy.GeoVector(Astronomy.Body.Saturn, nowTime, true);
+    const satLon = (((Astronomy.Ecliptic(satVec).elon - nowAyana) % 360) + 360) % 360;
+    const satSignIdx = Math.floor(satLon / 30) % 12;
+    const transitSaturnSign = RASHIS[satSignIdx]?.name || 'Pisces (Meena)';
+    const diff = (satSignIdx - moonSignIdx + 12) % 12;
+    if (diff === 11) {
+      sadeSati = {
+        active: true,
+        phase: 'First (Rising) Phase',
+        transitSaturnSign,
+        summary: `Active — 1st (Rising) Phase (Transit Saturn in ${transitSaturnSign}, 12th from Moon sign ${moonAstro.rashiName})`,
+      };
+    } else if (diff === 0) {
+      sadeSati = {
+        active: true,
+        phase: 'Second (Peak) Phase',
+        transitSaturnSign,
+        summary: `Active — 2nd (Peak) Phase (Transit Saturn over natal Moon in ${moonAstro.rashiName})`,
+      };
+    } else if (diff === 1) {
+      sadeSati = {
+        active: true,
+        phase: 'Third (Setting) Phase',
+        transitSaturnSign,
+        summary: `Active — 3rd (Setting) Phase (Transit Saturn in ${transitSaturnSign}, 2nd from Moon sign ${moonAstro.rashiName})`,
+      };
+    } else {
+      sadeSati = {
+        active: false,
+        phase: 'Absent',
+        transitSaturnSign,
+        summary: `Not active — Transit Saturn is in ${transitSaturnSign}, away from natal Moon in ${moonAstro.rashiName}`,
+      };
+    }
+  } catch {}
+
   return {
     name,
     gender,
@@ -2480,6 +2575,7 @@ export function calculateBirthChartData(
     dasha,
     yogas,
     doshas,
+    sadeSati,
     ishtaDevata,
     canonicalGemstone,
     predictions: {
@@ -2677,17 +2773,17 @@ export function extractBirthDetailsFromText(text: string): {
     }
   }
 
-  // 3. Check for YYYY-MM-DD
+  // 3. Check for YYYY-MM-DD (also supports "/" "." " ")
   if (!dob) {
-    const isoMatch = text.match(/\b(19\d\d|20\d\d)[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
+    const isoMatch = text.match(/\b(19\d\d|20\d\d)[-/. ](0?[1-9]|1[0-2])[-/. ](0?[1-9]|[12]\d|3[01])\b/);
     if (isoMatch) {
       dob = `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
     }
   }
 
-  // 4. Check for DD/MM/YYYY or DD-MM-YYYY
+  // 4. Check for DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, or DD MM YYYY
   if (!dob) {
-    const dmyMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](19\d\d|20\d\d)\b/);
+    const dmyMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])[-/. ](0?[1-9]|1[0-2])[-/. ](19\d\d|20\d\d)\b/);
     if (dmyMatch) {
       dob = `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
     }
