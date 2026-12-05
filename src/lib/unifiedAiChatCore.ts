@@ -685,12 +685,18 @@ export async function runUnifiedAiConsultation(input: UnifiedAiConsultationInput
   let lalKitabData: any = null;
   let evidencePrompt = '';
 
-  const yearRangeMatch = latestUserMessage.match(/\b(19\d\d|20\d\d)\s*(?:to|-|–|and|నుండి|నుంచి|వరకు|से|तक)\s*(19\d\d|20\d\d)\b/i);
-  const pastYearMatch = latestUserMessage.match(/\b(19\d\d|200\d|201\d|202[0-5])\b/);
+  // Strip birth-date / DOB substrings before checking whether the user is asking about a historical year
+  const queryWithoutDob = latestUserMessage
+    .replace(/\b(0?[1-9]|[12]\d|3[01])[-/. ](0?[1-9]|1[0-2])[-/. ](19\d\d|20\d\d)\b/g, ' ')
+    .replace(/\b(19\d\d|20\d\d)[-/. ](0?[1-9]|1[0-2])[-/. ](0?[1-9]|[12]\d|3[01])\b/g, ' ')
+    .replace(/\b(?:dob|born|birth(?:\s*date|\s*year)?|పుట్టిన\s*తేదీ|జన్మ\s*తేదీ|जन्म(?:\s*तिथि|\s*वर्ष)?)\s*[:\-]?\s*[^\n,;]*(?:19\d\d|20\d\d)/gi, ' ');
+
+  const yearRangeMatch = queryWithoutDob.match(/\b(19\d\d|20\d\d)\s*(?:to|-|–|and|నుండి|నుంచి|వరకు|से|तक)\s*(19\d\d|20\d\d)\b/i);
+  const pastYearMatch = queryWithoutDob.match(/\b(19\d\d|200\d|201\d|202[0-5])\b/);
   const isPastYearInquiry =
     Boolean(yearRangeMatch && (parseInt(yearRangeMatch[2]) <= currentYear || parseInt(yearRangeMatch[1]) < currentYear)) ||
     Boolean(pastYearMatch) ||
-    /\b(past|earlier|back then|in the past|history|historical|dasha from|గతంలో|గత సంవత్సరం|పూర్వం|గతం|భూతకాలం|भूतकाल|पहले)\b/i.test(latestUserMessage);
+    /\b(past|earlier|back then|in the past|history|historical|dasha from|గతంలో|గత సంవత్సరం|పూర్వం|గతం|భూతకాలం|भूतकाल|पहले)\b/i.test(queryWithoutDob);
 
   const gemAsked = !isPastYearInquiry && isGemstoneQuery(latestUserMessage);
   const isRemedyRequested = !isPastYearInquiry && isRemedyExplicitlyRequested(latestUserMessage);
@@ -912,6 +918,13 @@ VERIFIED CANONICAL GEMSTONE (RATNA SHASTRA GROUND TRUTH):
 - Secondary Trikona Options: Life Stone (${cg.lifeStone.planet}): ${cg.lifeStone.name} | Lucky Stone (${cg.luckyStone.planet}): ${cg.luckyStone.name} | Benefic Stone (${cg.beneficStone.planet}): ${cg.beneficStone.name}
 - Gemstones to Avoid: ${cg.avoidStones.length > 0 ? cg.avoidStones.join('; ') : 'None'} (${cg.avoidReason})
 - CRITICAL GEMSTONE DIRECTIVE: If asked for gemstone, stone, or Ratna recommendations, you MUST strictly recommend "${cg.primary.name}" (${cg.primary.planet}) as their primary gemstone along with weight, metal, finger, day, and stones to avoid. NEVER contradict or change this primary gemstone across conversations or days.` : ''}
+${chart.sadeSati || Array.isArray(chart.doshas) ? `
+================================================================================
+VERIFIED SADE SATI & NATAL DOSHA GROUND TRUTH:
+================================================================================
+${chart.sadeSati ? `- Shani Sade Sati Status: ${chart.sadeSati.active ? 'ACTIVE' : 'NOT ACTIVE'} (${chart.sadeSati.summary})` : ''}
+${Array.isArray(chart.doshas) && chart.doshas.length > 0 ? `- Natal Doshas: ${chart.doshas.map((d: any) => `${d.name}: ${d.status}`).join(' | ')}` : ''}
+- CRITICAL SADE SATI & DOSHA DIRECTIVE: Strictly follow this exact status. If Shani Sade Sati Status is NOT ACTIVE, explicitly tell the user that Sade Sati is NOT currently active (do NOT claim they are under Sade Sati). If Mangal Dosha is Active or Absent, report that exact status.` : ''}
 
 CRITICAL DIRECTIVE FOR ACHARYA PARIHAR:
 1. Explicitly reference the verified Ascendant (${chart.ascendant}), Moon Sign (${chart.moonSign}), Nakshatra (${chart.nakshatra}), and active Dasha (${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}).
@@ -1190,6 +1203,27 @@ You MUST respond STRICTLY in JSON format matching this schema:
           ? `**निर्धारित मुख्य रत्न (${chart.ascendant} लग्न)**: आपकी जन्म कुंडली के अनुसार आपका प्रामाणिक मुख्य रत्न **${cg.primary.name}** (${cg.primary.planet} — ${cg.primary.metal}, ${cg.primary.finger}) है।\n\n`
           : `**Verified Canonical Gemstone (${chart.ascendant} Ascendant)**: Based on your natal chart, your consistent primary gemstone is **${cg.primary.name}** (${cg.primary.planet} — ${cg.primary.caratWeight}, set in ${cg.primary.metal}, ${cg.primary.finger}).\n\n`;
       mainReply = prefix + mainReply;
+    }
+  }
+
+  // Enforce verified Sade Sati ground truth if asked about Sade Sati and GPT hallucinated an opposite state
+  const sadeSatiAsked = /sade\s*sati|sadhesati|సాడే\s*సాతి|ఏలినాటి\s*శని|साढ़े\s*साती|एजरे\s*शनि|ஏழரை\s*சனி/i.test(latestUserMessage);
+  if (sadeSatiAsked && chart?.sadeSati && mainReply) {
+    const falselyClaimsActive =
+      !chart.sadeSati.active &&
+      /\b(currently\s+undergoing|under\s+the\s+influence\s+of|experiencing|is\s+in|you\s+have)\s+(?:shani\s+)?sade\s*sati\b/i.test(mainReply) &&
+      !/not\s+(?:currently\s+)?(?:active|under|experiencing|in)\s+(?:shani\s+)?sade\s*sati/i.test(mainReply);
+    if (falselyClaimsActive || !chart.sadeSati.active) {
+      const hasNegation = /not\s+(?:currently\s+)?active|no\s+(?:active\s+)?(?:shani\s+)?sade\s*sati|not\s+under|not\s+experiencing|లేదు|నడవడం లేదు|नहीं चल रही|नहीं है/i.test(mainReply);
+      if (falselyClaimsActive || !hasNegation) {
+        const sadeNote =
+          language === 'Telugu'
+            ? `**శని సాడే సాతి నిర్ధారణ**: లేదు — ప్రస్తుతం మీకు శని సాడే సాతి నడవడం లేదు (${chart.sadeSati.summary}).\n\n`
+            : language === 'Hindi'
+            ? `**शनि साढ़ेसाती स्थिति**: नहीं — वर्तमान में आप पर शनि की साढ़ेसाती नहीं चल रही है (${chart.sadeSati.summary})।\n\n`
+            : `**Verified Shani Sade Sati Status**: **Not Active** (${chart.sadeSati.summary}).\n\n`;
+        mainReply = sadeNote + mainReply;
+      }
     }
   }
 

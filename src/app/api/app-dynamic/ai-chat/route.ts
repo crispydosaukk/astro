@@ -137,9 +137,11 @@ export async function POST(req: NextRequest) {
       language = 'English',
       astrologerId = 'acharya-devavrat',
       persona,
-      userInfo = null,
+      userInfo: rawUserInfo = null,
+      birthDetails = null,
       userId = '',
     } = body;
+    const userInfo = rawUserInfo || birthDetails || null;
 
     // 1. Insights-only fast mode
     if (body?.mode === 'insights') {
