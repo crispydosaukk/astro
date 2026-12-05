@@ -37,6 +37,32 @@ export interface IshtaDevataDetails {
   spiritualSignificance: string;
 }
 
+export interface RatnaStoneInfo {
+  planet: string;
+  role: string;
+  name: string;
+  sanskritName: string;
+  caratWeight: string;
+  metal: string;
+  finger: string;
+  auspiciousDay: string;
+  mantra: string;
+  housePlacement?: number;
+  dignity?: string;
+}
+
+export interface CanonicalGemstoneDetails {
+  ascendant: string;
+  primary: RatnaStoneInfo;
+  lifeStone: RatnaStoneInfo;
+  luckyStone: RatnaStoneInfo;
+  beneficStone: RatnaStoneInfo;
+  avoidPlanets: string[];
+  avoidStones: string[];
+  avoidReason: string;
+  selectionSummary: string;
+}
+
 export interface AshtakootScoreItem {
   koot: string;
   score: string;
@@ -2244,6 +2270,158 @@ export function calculateBirthChartData(
     spiritualSignificance: ishtaInfo.spiritualSignificance,
   };
 
+  // 10b. Deterministic Parashara Ratna (Gemstone) Calculation from Lagna & Trikona Lords (1st, 5th, 9th)
+  const PLANET_RATNA_MAP: Record<string, Omit<RatnaStoneInfo, 'planet' | 'role' | 'housePlacement' | 'dignity'>> = {
+    Sun: {
+      name: 'Natural Ruby (Manikya)',
+      sanskritName: 'माणिक्य (Manikya)',
+      caratWeight: '3 to 5 Carats (Ratti)',
+      metal: 'Gold or Copper',
+      finger: 'Ring finger (Anamika) of right hand',
+      auspiciousDay: 'Sunday sunrise during Shukla Paksha',
+      mantra: 'Om Hraam Hreem Hraum Sah Suryaya Namah (108 times)',
+    },
+    Moon: {
+      name: 'Natural Pearl (Moti)',
+      sanskritName: 'मुक्ता / मोती (Moti)',
+      caratWeight: '4 to 6 Carats (Ratti)',
+      metal: 'Pure Silver',
+      finger: 'Little finger (Kanishtha) of right hand',
+      auspiciousDay: 'Monday morning or evening during Shukla Paksha',
+      mantra: 'Om Shraam Shreem Shraum Sah Chandraya Namah (108 times)',
+    },
+    Mars: {
+      name: 'Natural Red Coral (Moonga)',
+      sanskritName: 'प्रवाल / मूंगा (Moonga)',
+      caratWeight: '5 to 7 Carats (Ratti)',
+      metal: 'Copper or Gold',
+      finger: 'Ring finger (Anamika) of right hand',
+      auspiciousDay: 'Tuesday morning after sunrise',
+      mantra: 'Om Kraam Kreem Kraum Sah Bhaumaya Namah (108 times)',
+    },
+    Mercury: {
+      name: 'Natural Emerald (Panna)',
+      sanskritName: 'मरकत / पन्ना (Panna)',
+      caratWeight: '3 to 5 Carats (Ratti)',
+      metal: 'Gold or Silver',
+      finger: 'Little finger (Kanishtha) of right hand',
+      auspiciousDay: 'Wednesday morning during Shukla Paksha',
+      mantra: 'Om Braam Breem Braum Sah Budhaya Namah (108 times)',
+    },
+    Jupiter: {
+      name: 'Natural Yellow Sapphire (Pukhraj)',
+      sanskritName: 'पुष्यराग / पुखराज (Pukhraj)',
+      caratWeight: '3.5 to 5.25 Carats (Ratti)',
+      metal: '22k Gold',
+      finger: 'Index finger (Tarjani) of right hand',
+      auspiciousDay: 'Thursday morning during Shukla Paksha',
+      mantra: 'Om Graam Greem Graum Sah Gurave Namah (108 times)',
+    },
+    Venus: {
+      name: 'Natural Diamond (Heera) or White Sapphire (Safed Pukhraj)',
+      sanskritName: 'हीरा / श्वेत पुखराज',
+      caratWeight: '0.5 to 1.5 Carat (Diamond) or 4 to 6 Carats (White Sapphire)',
+      metal: 'Platinum, White Gold, or Silver',
+      finger: 'Middle or Ring finger of right hand',
+      auspiciousDay: 'Friday sunrise during Shukla Paksha',
+      mantra: 'Om Draam Dreem Draum Sah Shukraya Namah (108 times)',
+    },
+    Saturn: {
+      name: 'Natural Blue Sapphire (Neelam) — Strictly After 3-Day Trial Test',
+      sanskritName: 'नीलम (Neelam)',
+      caratWeight: '3 to 5 Carats (Ratti)',
+      metal: 'Silver, Iron, or Panchadhatu',
+      finger: 'Middle finger (Madhyama) of right hand',
+      auspiciousDay: 'Saturday evening after sunset',
+      mantra: 'Om Praam Preem Praum Sah Shanaischaraya Namah (108 times)',
+    },
+  };
+
+  const lord1 = lagnaRashi.lord;
+  const lord5 = RASHIS[(lagnaIndex + 4) % 12].lord;
+  const lord9 = RASHIS[(lagnaIndex + 8) % 12].lord;
+  const trikonaSet = new Set([lord1, lord5, lord9]);
+
+  // Yogakaraka per Lagna: Taurus/Libra -> Saturn, Cancer/Leo -> Mars, Capricorn/Aquarius -> Venus
+  const yogakarakaPlanet =
+    lagnaIndex === 1 || lagnaIndex === 6
+      ? 'Saturn'
+      : lagnaIndex === 3 || lagnaIndex === 4
+      ? 'Mars'
+      : lagnaIndex === 9 || lagnaIndex === 10
+      ? 'Venus'
+      : null;
+
+  const findPlacement = (planetName: string) =>
+    planetaryDegrees.find(
+      (p: any) => p.name === planetName || String(p.planet || '').startsWith(planetName)
+    );
+
+  const buildStone = (planetName: string, role: string): RatnaStoneInfo => {
+    const spec = PLANET_RATNA_MAP[planetName] || PLANET_RATNA_MAP.Jupiter;
+    const pl = findPlacement(planetName);
+    const numericHouse =
+      typeof pl?.houseNum === 'number'
+        ? pl.houseNum
+        : pl?.house !== undefined
+        ? parseInt(String(pl.house), 10)
+        : NaN;
+    return {
+      planet: planetName,
+      role,
+      ...spec,
+      housePlacement: Number.isFinite(numericHouse) ? numericHouse : undefined,
+      dignity: pl?.status,
+    };
+  };
+
+  const lifeStone = buildStone(lord1, 'Life Stone (Lagna Lord - 1st House)');
+  const luckyStone = buildStone(lord9, 'Lucky / Bhagya Stone (9th House Lord)');
+  const beneficStone = buildStone(lord5, 'Benefic / Intelligence Stone (5th House Lord)');
+
+  const scoreCandidate = (stone: RatnaStoneInfo, baseWeight: number): number => {
+    let score = baseWeight;
+    if (yogakarakaPlanet && stone.planet === yogakarakaPlanet) score += 3;
+    if (stone.housePlacement && [6, 8, 12].includes(stone.housePlacement)) score -= 6;
+    if (stone.dignity && /Debilitated/i.test(stone.dignity)) score -= 4;
+    if (stone.dignity && /Exalted|Own Sign/i.test(stone.dignity)) score += 2;
+    return score;
+  };
+
+  const scoredCandidates = [
+    { stone: lifeStone, score: scoreCandidate(lifeStone, 4) },
+    { stone: luckyStone, score: scoreCandidate(luckyStone, 3) },
+    { stone: beneficStone, score: scoreCandidate(beneficStone, 2) },
+  ].sort((a, b) => b.score - a.score);
+
+  const primaryStone = scoredCandidates[0].stone;
+
+  const dusthanaLords = [
+    RASHIS[(lagnaIndex + 5) % 12].lord,
+    RASHIS[(lagnaIndex + 7) % 12].lord,
+    RASHIS[(lagnaIndex + 11) % 12].lord,
+  ];
+  const avoidPlanets = Array.from(
+    new Set(dusthanaLords.filter((pl) => !trikonaSet.has(pl)))
+  );
+  const avoidStones = avoidPlanets.map(
+    (pl) => `${PLANET_RATNA_MAP[pl]?.name || pl} (${pl})`
+  );
+  const canonicalGemstone: CanonicalGemstoneDetails = {
+    ascendant: lagnaRashi.name,
+    primary: primaryStone,
+    lifeStone,
+    luckyStone,
+    beneficStone,
+    avoidPlanets,
+    avoidStones,
+    avoidReason:
+      avoidPlanets.length > 0
+        ? `For ${lagnaRashi.name} Ascendant, ${avoidPlanets.join(', ')} govern Dusthana/functional-malefic houses (6th/8th/12th without Trikona lordship) and should NOT be worn as primary Ratnas.`
+        : `All three Trikona lords (${Array.from(trikonaSet).join(', ')}) are benefic for ${lagnaRashi.name} Ascendant.`,
+    selectionSummary: `${primaryStone.name} for ${primaryStone.planet} (${primaryStone.role}${primaryStone.housePlacement ? `, placed in House ${primaryStone.housePlacement}` : ''}) is selected as the canonical primary gemstone for ${lagnaRashi.name} Ascendant.`,
+  };
+
   const currentYear = new Date().getFullYear();
 
   return {
@@ -2303,6 +2481,7 @@ export function calculateBirthChartData(
     yogas,
     doshas,
     ishtaDevata,
+    canonicalGemstone,
     predictions: {
       career: `${lagnaRashi.name} Ascendant with ${sunRashi.name} Sun positions you favorably for leadership, advisory excellence, executive management, or specialized high-skill ventures.`,
       finance: `Dhana configurations governed by ${RASHIS[(lagnaIndex + 1) % 12].lord} highlight progressive financial accumulation with favorable opportunities throughout ${currentYear}.`,
@@ -2407,6 +2586,18 @@ MANGAL DOSHA / KAAL SARP STATUS:
 - Manglik Status: ${chart.doshas[0]?.status}
 - Kaal Sarp Status: ${chart.doshas[1]?.status}
 
+VERIFIED CANONICAL RATNA (GEMSTONE GROUND TRUTH FOR ${chart.ascendant.toUpperCase()}):
+- Canonical Primary Gemstone: ${chart.canonicalGemstone.primary.name} (Planet: ${chart.canonicalGemstone.primary.planet} — ${chart.canonicalGemstone.primary.role}${chart.canonicalGemstone.primary.housePlacement ? `, House ${chart.canonicalGemstone.primary.housePlacement}` : ''})
+  * Recommended Weight & Metal: ${chart.canonicalGemstone.primary.caratWeight} in ${chart.canonicalGemstone.primary.metal}
+  * Finger & Wearing Time: ${chart.canonicalGemstone.primary.finger} on ${chart.canonicalGemstone.primary.auspiciousDay}
+  * Consecration Mantra: ${chart.canonicalGemstone.primary.mantra}
+- Secondary Trikona Stones:
+  * Life Stone (1st Lord ${chart.canonicalGemstone.lifeStone.planet}): ${chart.canonicalGemstone.lifeStone.name}
+  * Lucky / Bhagya Stone (9th Lord ${chart.canonicalGemstone.luckyStone.planet}): ${chart.canonicalGemstone.luckyStone.name}
+  * Benefic Stone (5th Lord ${chart.canonicalGemstone.beneficStone.planet}): ${chart.canonicalGemstone.beneficStone.name}
+- Gemstones to Strictly Avoid: ${chart.canonicalGemstone.avoidStones.length > 0 ? chart.canonicalGemstone.avoidStones.join('; ') : 'None from 6/8/12 rule'} (${chart.canonicalGemstone.avoidReason})
+- GEMSTONE CONSISTENCY MANDATE: Whenever the devotee asks about gemstones, birthstones, lucky stones, or Ratna Pariksha, you MUST consistently recommend "${chart.canonicalGemstone.primary.name}" (${chart.canonicalGemstone.primary.planet}) as the primary gemstone and mention only their Trikona Life/Lucky/Benefic stones above. NEVER change this recommendation across days or devices.
+
 CRITICAL DIRECTIVES FOR ACHARYA PARIHAR REGARDING ASTRONOMICAL & CHART QUERIES:
 1. TEST & CALCULATION INQUIRIES: If the devotee asks to test your astronomical calculation capability, or requests exact degrees, Lagna, Ayanamsa, planetary positions, or nakshatras without predictions/remedies:
    - YOU MUST OUTPUT THE EXACT VALUES FROM THE VERIFIED ASTRONOMICAL VEDIC JANAM KUNDLI ABOVE DIRECTLY IN YOUR "reply".
@@ -2422,7 +2613,7 @@ CRITICAL DIRECTIVES FOR ACHARYA PARIHAR REGARDING ASTRONOMICAL & CHART QUERIES:
      * EXPLICITLY STATE: "The chart calculations, planetary longitudes, and Vimshottari Dasha dates are computed using the AstroParihar High-Precision Ephemeris Engine, implementing Swiss-standard celestial mechanics and the Lahiri (Chitra Paksha) Ayanamsha in the Sidereal Zodiac."
      * NEVER state that "no external calculation engine or API was employed" or claim language model conversational intuition.
      * Present the exact calculated mathematical figures:
-       - Moon Longitude: ${chart.moonLongitudeDms} Taurus (${chart.moonLongitude.toFixed(4)}°)
+       - Moon Longitude: ${chart.moonLongitudeDms} in ${chart.moonSign} (${chart.moonLongitude.toFixed(4)}°)
        - Remaining Nakshatra Arc: ${chart.dasha.remainingArc}
        - Total Nakshatra Arc: 13° 20' 00" (48,000 arcseconds)
        - Birth Dasha Balance: ${chart.dasha.birthDashaBalanceFormatted}
