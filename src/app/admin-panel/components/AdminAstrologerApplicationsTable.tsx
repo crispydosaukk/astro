@@ -17,6 +17,8 @@ import {
   MapPin,
   Award,
   BookOpen,
+  Smartphone,
+  Globe,
 } from 'lucide-react';
 import { db } from '@/lib/firebase/config';
 import { collection, getDocs, doc, updateDoc } from 'firebase/firestore';
@@ -75,8 +77,71 @@ export interface AstrologerApp {
   isVerified?: boolean;
   isOnline?: boolean;
   tokenNumber?: string | number;
+  platform?: string;
+  submittedFrom?: string;
+  source?: string;
+  referenceId?: string;
   createdAt?: string;
   appliedAt?: string;
+}
+
+function parseTimestampMs(val: any): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val?.toDate === 'function') {
+    const t = val.toDate().getTime();
+    return Number.isFinite(t) ? t : 0;
+  }
+  if (typeof val?.seconds === 'number') {
+    return val.seconds * 1000;
+  }
+  const parsed = new Date(val).getTime();
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function toIsoStringOrEmpty(val: any): string {
+  const ms = parseTimestampMs(val);
+  return ms > 0 ? new Date(ms).toISOString() : '';
+}
+
+function resolveApplicationChannel(app: Partial<AstrologerApp> & Record<string, any>): {
+  kind: 'app' | 'website' | 'other';
+  label: string;
+} {
+  const platform = String(app.platform || '').toLowerCase().trim();
+  const submittedFrom = String(app.submittedFrom || '').toLowerCase().trim();
+  const source = String(app.source || '').trim();
+  const sourceLower = source.toLowerCase();
+
+  if (
+    platform === 'app' ||
+    submittedFrom.includes('app') ||
+    sourceLower.includes('mobile app') ||
+    sourceLower === 'app' ||
+    String(app.referenceId || '').startsWith('AP-') ||
+    Boolean(app.submittedAt)
+  ) {
+    return { kind: 'app', label: 'Mobile App' };
+  }
+  if (
+    platform === 'website' ||
+    submittedFrom.includes('web') ||
+    sourceLower === 'website' ||
+    sourceLower === 'web'
+  ) {
+    return { kind: 'website', label: 'Website' };
+  }
+  if (sourceLower === 'direct intake' || !source) {
+    return { kind: 'website', label: 'Website' };
+  }
+  return { kind: 'other', label: source };
+}
+
+function getAppStatusKind(rawStatus?: string): 'approved' | 'rejected' | 'pending' {
+  const st = String(rawStatus || '').toLowerCase().trim();
+  if (st === 'approved' || st === 'active' || st === 'onboarded') return 'approved';
+  if (st === 'rejected' || st === 'declined' || st === 'disqualified') return 'rejected';
+  return 'pending';
 }
 
 function resolveStrongestAreas(app: Partial<AstrologerApp> & Record<string, any>): string[] {
@@ -102,6 +167,7 @@ export default function AdminAstrologerApplicationsTable() {
   const [mounted, setMounted] = useState(false);
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [filterChannel, setFilterChannel] = useState('all');
   const [selectedApp, setSelectedApp] = useState<AstrologerApp | null>(null);
   const [viewingDoc, setViewingDoc] = useState<{ title: string; docUrl: string } | null>(null);
 
@@ -156,18 +222,43 @@ export default function AdminAstrologerApplicationsTable() {
             otherDocuments: existing.otherDocuments || d.otherDocuments || d.applicationData?.otherDocuments || [],
             customFields: existing.customFields || d.customFields || d.applicationData?.customFields || [],
             tokenNumber: existing.tokenNumber || d.tokenNumber || d.referenceId || String(docSnap.id).slice(-4),
-            createdAt: existing.createdAt || d.createdAt || d.appliedAt || existing.appliedAt || new Date().toISOString(),
+            platform: existing.platform || d.platform || '',
+            submittedFrom: existing.submittedFrom || d.submittedFrom || '',
+            source: existing.source || d.source || '',
+            referenceId: existing.referenceId || d.referenceId || '',
+            appliedAt:
+              toIsoStringOrEmpty(d.appliedAt) ||
+              toIsoStringOrEmpty(existing.appliedAt) ||
+              toIsoStringOrEmpty(d.submittedAt),
+            createdAt:
+              toIsoStringOrEmpty(d.appliedAt) ||
+              toIsoStringOrEmpty(existing.appliedAt) ||
+              toIsoStringOrEmpty(d.submittedAt) ||
+              toIsoStringOrEmpty(d.createdAt) ||
+              toIsoStringOrEmpty(existing.createdAt),
           } as AstrologerApp);
         });
       } catch (e) {
         console.warn('Error fetching candidates:', e);
       }
 
-      const list = Array.from(appsMap.values()).sort((a, b) => {
-        const tA = new Date(a.createdAt || a.appliedAt || 0).getTime();
-        const tB = new Date(b.createdAt || b.appliedAt || 0).getTime();
-        return tB - tA;
-      });
+      const list = Array.from(appsMap.values())
+        .map((item) => {
+          const bestIso =
+            toIsoStringOrEmpty(item.appliedAt) ||
+            toIsoStringOrEmpty((item as any).submittedAt) ||
+            toIsoStringOrEmpty(item.createdAt);
+          return {
+            ...item,
+            appliedAt: toIsoStringOrEmpty(item.appliedAt) || toIsoStringOrEmpty((item as any).submittedAt),
+            createdAt: bestIso,
+          };
+        })
+        .sort((a, b) => {
+          const tA = parseTimestampMs(a.appliedAt || a.createdAt);
+          const tB = parseTimestampMs(b.appliedAt || b.createdAt);
+          return tB - tA;
+        });
 
       setApplications(list);
     } catch (error) {
@@ -238,11 +329,17 @@ export default function AdminAstrologerApplicationsTable() {
     const isApproved = st === 'approved' || st === 'active' || st === 'onboarded';
     const isRejected = st === 'rejected' || st === 'declined';
 
-    if (filterStatus === 'all') return matchSearch;
-    if (filterStatus === 'pending') return matchSearch && isPending;
-    if (filterStatus === 'approved') return matchSearch && isApproved;
-    if (filterStatus === 'declined' || filterStatus === 'rejected') return matchSearch && isRejected;
-    return matchSearch;
+    const channel = resolveApplicationChannel(a);
+    const matchesChannel =
+      filterChannel === 'all' ||
+      (filterChannel === 'app' && channel.kind === 'app') ||
+      (filterChannel === 'website' && channel.kind === 'website');
+
+    if (filterStatus === 'all') return matchSearch && matchesChannel;
+    if (filterStatus === 'pending') return matchSearch && matchesChannel && isPending;
+    if (filterStatus === 'approved') return matchSearch && matchesChannel && isApproved;
+    if (filterStatus === 'declined' || filterStatus === 'rejected') return matchSearch && matchesChannel && isRejected;
+    return matchSearch && matchesChannel;
   });
 
   const pendingCount = applications.filter((a) => {
@@ -274,6 +371,15 @@ export default function AdminAstrologerApplicationsTable() {
           />
         </div>
         <select
+          value={filterChannel}
+          onChange={(e) => setFilterChannel(e.target.value)}
+          className="px-3 py-2 rounded-xl bg-muted border border-border text-sm outline-none"
+        >
+          <option value="all">All Sources (App &amp; Web)</option>
+          <option value="app">Mobile App</option>
+          <option value="website">Website</option>
+        </select>
+        <select
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
           className="px-3 py-2 rounded-xl bg-muted border border-border text-sm outline-none"
@@ -289,7 +395,7 @@ export default function AdminAstrologerApplicationsTable() {
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/30">
-              {['Token / ID', 'Astrologer Candidate', 'Contact', 'Specialisations', 'City', 'Applied On', 'Status', 'Actions'].map(
+              {['Token / ID', 'Astrologer Candidate', 'App / Website', 'Contact', 'Specialisations', 'City', 'Applied On', 'Status', 'Actions'].map(
                 (h) => (
                   <th
                     key={`ast-app-th-${h}`}
@@ -304,13 +410,13 @@ export default function AdminAstrologerApplicationsTable() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={8} className="px-5 py-8 text-center text-muted-foreground">
+                <td colSpan={9} className="px-5 py-8 text-center text-muted-foreground">
                   Loading applications...
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-5 py-8 text-center text-muted-foreground">
+                <td colSpan={9} className="px-5 py-8 text-center text-muted-foreground">
                   No astrologer applications found.
                 </td>
               </tr>
@@ -319,6 +425,7 @@ export default function AdminAstrologerApplicationsTable() {
                 const st = String(ast.status || '').toLowerCase();
                 const isPending = st === 'pending' || st === 'under_review' || st === 'under review';
                 const isApproved = st === 'approved' || st === 'active' || st === 'onboarded';
+                const channel = resolveApplicationChannel(ast);
 
                 return (
                   <motion.tr
@@ -341,6 +448,20 @@ export default function AdminAstrologerApplicationsTable() {
                           <span>{ast.experience || 'Vedic Practice'}</span>
                         </div>
                       </div>
+                    </td>
+                    <td className="px-5 py-4 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                          channel.kind === 'app'
+                            ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
+                            : channel.kind === 'website'
+                            ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
+                            : 'bg-muted text-muted-foreground border border-border'
+                        }`}
+                      >
+                        {channel.kind === 'app' ? <Smartphone size={11} /> : <Globe size={11} />}
+                        {channel.label}
+                      </span>
                     </td>
                     <td className="px-5 py-4">
                       <div className="text-xs space-y-0.5">
@@ -371,7 +492,15 @@ export default function AdminAstrologerApplicationsTable() {
                       </div>
                     </td>
                     <td className="px-5 py-4 text-muted-foreground text-xs whitespace-nowrap">
-                      {ast.createdAt || ast.appliedAt ? new Date(ast.createdAt || ast.appliedAt!).toLocaleDateString() : 'Recent'}
+                      {parseTimestampMs(ast.appliedAt || ast.createdAt) > 0
+                        ? new Date(parseTimestampMs(ast.appliedAt || ast.createdAt)).toLocaleString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : '—'}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap">
                       <span
@@ -471,7 +600,24 @@ export default function AdminAstrologerApplicationsTable() {
                         </span>
                       </p>
                     </div>
-                    <div className="ml-auto">
+                    <div className="ml-auto pr-10 flex items-center gap-2 shrink-0">
+                      {(() => {
+                        const modalChannel = resolveApplicationChannel(selectedApp);
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                              modalChannel.kind === 'app'
+                                ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
+                                : modalChannel.kind === 'website'
+                                ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30'
+                                : 'bg-muted text-muted-foreground border border-border'
+                            }`}
+                          >
+                            {modalChannel.kind === 'app' ? <Smartphone size={12} /> : <Globe size={12} />}
+                            {modalChannel.label}
+                          </span>
+                        );
+                      })()}
                       <span
                         className={`px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider ${
                           selectedApp.status === 'approved'
@@ -750,27 +896,73 @@ export default function AdminAstrologerApplicationsTable() {
                     )}
                   </div>
 
-                  {/* Modal Footer with Direct Flow Accept / Reject */}
+                  {/* Modal Footer — contextual actions based on approval state */}
                   <div className="mt-8 pt-6 border-t border-border flex items-center justify-between flex-wrap gap-3">
-                    <p className="text-xs text-muted-foreground">
-                      * Accepting directly onboards the astrologer with <strong className="text-foreground">Offline</strong> status by default.
-                    </p>
+                    {(() => {
+                      const modalStatus = getAppStatusKind(selectedApp.status);
+                      if (modalStatus === 'approved') {
+                        return (
+                          <>
+                            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold">
+                              <Check size={15} />
+                              <span>
+                                Approved &amp; Onboarded — Account is active (Offline by default until toggled Online in Astrologer Dashboard).
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedApp(null)}
+                              className="px-5 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-semibold transition-all text-xs"
+                            >
+                              Close
+                            </button>
+                          </>
+                        );
+                      }
+                      if (modalStatus === 'rejected') {
+                        return (
+                          <>
+                            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold">
+                              <XCircle size={15} />
+                              <span>
+                                Application Rejected — Applicant will see the declined status notice upon sign-in.
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedApp(null)}
+                              className="px-5 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-semibold transition-all text-xs"
+                            >
+                              Close
+                            </button>
+                          </>
+                        );
+                      }
+                      return (
+                        <>
+                          <p className="text-xs text-muted-foreground">
+                            * Accepting directly onboards the astrologer with <strong className="text-foreground">Offline</strong> status by default.
+                          </p>
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => handleStatusChange(selectedApp.id, 'rejected')}
+                              className="px-5 py-2.5 rounded-xl border border-red-500/50 text-red-400 hover:bg-red-500/10 font-bold transition-all text-xs flex items-center gap-1.5"
+                            >
+                              <X size={15} /> Reject Application
+                            </button>
 
-                    <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => handleStatusChange(selectedApp.id, 'rejected')}
-                        className="px-5 py-2.5 rounded-xl border border-red-500/50 text-red-400 hover:bg-red-500/10 font-bold transition-all text-xs flex items-center gap-1.5"
-                      >
-                        <X size={15} /> Reject Application
-                      </button>
-
-                      <button
-                        onClick={() => handleStatusChange(selectedApp.id, 'approved')}
-                        className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all text-xs flex items-center gap-1.5 shadow-md"
-                      >
-                        <Check size={16} /> Accept & Onboard Directly
-                      </button>
-                    </div>
+                            <button
+                              type="button"
+                              onClick={() => handleStatusChange(selectedApp.id, 'approved')}
+                              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all text-xs flex items-center gap-1.5 shadow-md"
+                            >
+                              <Check size={16} /> Accept &amp; Onboard Directly
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </motion.div>
               </motion.div>

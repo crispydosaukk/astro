@@ -16,6 +16,9 @@ export async function POST(req: NextRequest) {
       whatsapp,
       location,
       source,
+      platform,
+      submittedFrom,
+      referenceId,
       campaignName,
       campaign,
       // Mandatory Documents
@@ -84,8 +87,29 @@ export async function POST(req: NextRequest) {
 
     const effectiveId = candidateId || `ast-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     
-    // Check if candidate already exists in Firestore to retain existing source/campaign details
-    let resolvedSource = source || '';
+    // Determine submission source platform (App vs Website)
+    const userAgent = (req.headers.get('user-agent') || '').toLowerCase();
+    const appHeader = (req.headers.get('x-app-platform') || '').toLowerCase();
+    const rawPlatform = String(platform || submittedFrom || appHeader || '').toLowerCase().trim();
+    const looksLikeMobileApp =
+      rawPlatform === 'app' ||
+      rawPlatform.includes('mobile') ||
+      rawPlatform === 'ios' ||
+      rawPlatform === 'android' ||
+      Boolean(body.submittedAt) ||
+      String(referenceId || '').startsWith('AP-') ||
+      /okhttp|expo|dalvik|cfnetwork/i.test(userAgent);
+
+    const normalizedPlatform: 'app' | 'website' =
+      rawPlatform === 'website' || rawPlatform === 'web'
+        ? 'website'
+        : looksLikeMobileApp
+        ? 'app'
+        : 'website';
+    const normalizedSubmittedFrom = normalizedPlatform === 'app' ? 'Mobile App' : 'Website';
+
+    // Check if candidate already exists in Firestore to retain existing campaign details
+    let resolvedSource = source || normalizedSubmittedFrom;
     let resolvedCampaignName = campaignName || campaign || '';
 
     if (effectiveId && db) {
@@ -180,7 +204,10 @@ export async function POST(req: NextRequest) {
       phone: phone || '',
       whatsapp: whatsapp || phone || '',
       location: location || 'India',
-      source: resolvedSource || 'Direct Intake',
+      source: resolvedSource || normalizedSubmittedFrom,
+      platform: normalizedPlatform,
+      submittedFrom: normalizedSubmittedFrom,
+      referenceId: referenceId || '',
       campaignName: resolvedCampaignName || '',
       campaign: resolvedCampaignName || '',
       specialisations: Array.isArray(specialisations) ? specialisations : [specialisations],
@@ -244,6 +271,7 @@ export async function POST(req: NextRequest) {
         ? 'Disqualified (Proctoring Violation / Cheating)' 
         : (isQualifiedByThreshold ? 'Qualified (Under Review)' : 'Review Required'),
       outreachStatus: isDisqualified ? 'Disqualified' : 'Applied & Tested',
+      createdAt: new Date().toISOString(),
       appliedAt: new Date().toISOString(),
       updatedAt: serverTimestamp(),
       applicationData: {
@@ -352,6 +380,10 @@ export async function POST(req: NextRequest) {
             customFields: normalizedCustomFields,
             customFieldMap: customFieldMap && typeof customFieldMap === 'object' ? customFieldMap : {},
             aiScore: overallScore,
+            source: resolvedSource || normalizedSubmittedFrom,
+            platform: normalizedPlatform,
+            submittedFrom: normalizedSubmittedFrom,
+            referenceId: referenceId || '',
             createdAt: new Date().toISOString(),
             appliedAt: new Date().toISOString(),
           }, { merge: true });

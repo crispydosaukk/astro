@@ -384,7 +384,7 @@ export default function AstrologerAuthScreen() {
       const res = await fetch('/api/astrologer/auth/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: fullPhone }),
+        body: JSON.stringify({ phone: fullPhone, resend: true }),
       });
       const data = await res.json();
       if (!res.ok) {

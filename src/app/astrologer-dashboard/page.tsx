@@ -29,10 +29,11 @@ import {
 } from 'lucide-react';
 import { auth, db } from '@/lib/firebase/config';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc, updateDoc, setDoc, collection, query, where, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, setDoc, collection, query, where, onSnapshot, getDocs } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import Link from 'next/link';
+import { DEFAULT_APP_SCREENS_CMS, AppScreensCmsConfig } from '@/lib/appScreensCmsConfig';
 
 function AstrologerDashboardContent() {
   const router = useRouter();
@@ -42,29 +43,44 @@ function AstrologerDashboardContent() {
   const [activeCalls, setActiveCalls] = useState<any[]>([]);
 
   // Probation & Full-Time Approval States
+  const [cmsDash, setCmsDash] = useState<AppScreensCmsConfig['astrologerDashboard']>(DEFAULT_APP_SCREENS_CMS.astrologerDashboard);
   const [astrologerStatus, setAstrologerStatus] = useState<'full_time' | 'probation' | 'active'>('probation');
   const [isFullTimeApproved, setIsFullTimeApproved] = useState(false);
   const [probationMonths, setProbationMonths] = useState<number>(3);
   const [probationEndDate, setProbationEndDate] = useState<string>('');
-  const [daysRemaining, setDaysRemaining] = useState<number>(18);
+  const [daysRemaining, setDaysRemaining] = useState<number>(0);
   const [isProbationExpired, setIsProbationExpired] = useState<boolean>(false);
-  const [consultationsCompleted, setConsultationsCompleted] = useState<number>(18);
+  const [consultationsCompleted, setConsultationsCompleted] = useState<number>(0);
   const [consultationTarget, setConsultationTarget] = useState<number>(25);
-  const [rating, setRating] = useState<number>(4.8);
+  const [rating, setRating] = useState<number>(0);
+  const [reviewsCount, setReviewsCount] = useState<number>(0);
+  const [todayEarnings, setTodayEarnings] = useState<number>(0);
+  const [todayCount, setTodayCount] = useState<number>(0);
+  const [recentReviews, setRecentReviews] = useState<Array<{ id: string; userName: string; comment: string; rating: number }>>([]);
+  const [upcomingSessions, setUpcomingSessions] = useState<any[]>([]);
   const [requestSent, setRequestSent] = useState<boolean>(false);
 
   // Profile & Website Visibility States
   const [currentId, setCurrentId] = useState<string>('');
   const [showOnWebsite, setShowOnWebsite] = useState<boolean>(false);
   const [aboutBio, setAboutBio] = useState<string>('');
-  const [specialties, setSpecialties] = useState<string>('Vedic Jyotish, Kundali Milan');
-  const [languagesText, setLanguagesText] = useState<string>('Hindi, English');
-  const [experienceText, setExperienceText] = useState<string>('12+ Years');
+  const [specialties, setSpecialties] = useState<string>('');
+  const [languagesText, setLanguagesText] = useState<string>('');
+  const [experienceText, setExperienceText] = useState<string>('');
   const [pricePerMin, setPricePerMin] = useState<number>(25);
   const [avatarUrl, setAvatarUrl] = useState<string>('');
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
 
   useEffect(() => {
+    fetch('/api/app-dynamic/screens-config')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && d?.config?.astrologerDashboard) {
+          setCmsDash(d.config.astrologerDashboard);
+        }
+      })
+      .catch(() => {});
+
     let unsubscribeSnapshot: () => void;
 
     const loadProfileFromId = async (targetId: string) => {
@@ -83,37 +99,51 @@ function AstrologerDashboardContent() {
           setIsOnline(data.isOnline || false);
 
           setShowOnWebsite(Boolean(data.showOnWebsite || data.isPublished));
-          setAboutBio(
-            data.about || data.bio || data.applicationData?.bio || 
-            'Experienced Vedic Jyotish practitioner offering authentic Kundali readings, dasha analysis, and practical remedies.'
-          );
-          
-          const skillsList = Array.isArray(data.skills) ? data.skills.join(', ') :
-            Array.isArray(data.specialisations) ? data.specialisations.join(', ') :
-            (data.skills || data.speciality || 'Vedic Jyotish, Kundali Milan');
+          setAboutBio(data.about || data.bio || data.applicationData?.bio || '');
+
+          const skillsList = Array.isArray(data.skills)
+            ? data.skills.join(', ')
+            : Array.isArray(data.specialisations)
+            ? data.specialisations.join(', ')
+            : data.skills || data.specialisation || data.speciality || '';
           setSpecialties(skillsList);
 
-          const langs = Array.isArray(data.languages) ? data.languages.join(', ') : (data.languages || 'Hindi, English');
+          const langs = Array.isArray(data.languages)
+            ? data.languages.join(', ')
+            : data.languages || '';
           setLanguagesText(langs);
-          setExperienceText(data.experienceYears ? `${data.experienceYears}+ Years` : (data.experience || '10+ Years'));
+          setExperienceText(
+            data.experienceYears
+              ? `${data.experienceYears}+ Years`
+              : data.experience || ''
+          );
           setPricePerMin(Number(data.amount) || Number(data.pricePerMin) || 25);
           setAvatarUrl(data.profileImageUrl || data.avatar || '');
+          if (data.fullTimeApprovalRequested) setRequestSent(true);
 
           const status = data.status || data.lifecycleStatus || 'probation';
-          const fullTime = data.isFullTimeApproved || status === 'full_time' || status === 'verified';
+          const fullTime = Boolean(
+            data.isFullTimeApproved || status === 'full_time' || status === 'verified'
+          );
           setAstrologerStatus(fullTime ? 'full_time' : 'probation');
           setIsFullTimeApproved(fullTime);
 
-          const months = data.probationMonths || 1;
+          const months = Number(data.probationMonths || 3);
           setProbationMonths(months);
+          if (data.probationTarget) {
+            setConsultationTarget(Number(data.probationTarget));
+          }
 
-          const start = data.appliedAt ? new Date(data.appliedAt) : new Date();
-          const end = data.probationEndDate ? new Date(data.probationEndDate) : new Date(start.getTime() + 30 * 24 * 60 * 60 * 1000);
+          const startIso = data.appliedAt || data.createdAt || data.updatedAt;
+          const start = startIso ? new Date(startIso) : new Date();
+          const end = data.probationEndDate
+            ? new Date(data.probationEndDate)
+            : new Date(start.getTime() + months * 30 * 24 * 60 * 60 * 1000);
           setProbationEndDate(end.toISOString());
 
           const now = new Date();
-          const diff = Math.max(1, Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-          setDaysRemaining(Math.min(30, diff));
+          const diff = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
+          setDaysRemaining(diff);
 
           if (diff <= 0 && !fullTime && status === 'probation') {
             setIsProbationExpired(true);
@@ -122,12 +152,53 @@ function AstrologerDashboardContent() {
             setIsProbationExpired(false);
           }
 
-          if (data.consultationsCount !== undefined) {
-            setConsultationsCompleted(data.consultationsCount);
-          }
-          if (data.rating !== undefined) {
-            setRating(data.rating);
-          }
+          setConsultationsCompleted(Number(data.consultationsCount || data.consultations || 0));
+          setRating(Number(data.rating || 0));
+          setReviewsCount(Number(data.reviewsCount || data.reviews || 0));
+        }
+
+        // Load real consultations for metrics & upcoming sessions
+        const allQ = query(collection(db, 'consultations'), where('astrologerId', '==', targetId));
+        const allSnap = await getDocs(allQ);
+        const allDocs = allSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[];
+        const completed = allDocs.filter((c) => c.status === 'completed');
+        const pendingOrActive = allDocs.filter((c) => c.status === 'pending' || c.status === 'active');
+        setUpcomingSessions(pendingOrActive.slice(0, 5));
+        if (completed.length > 0) {
+          setConsultationsCompleted((prev) => Math.max(prev, completed.length));
+        }
+        const todayStr = new Date().toDateString();
+        const todayList = completed.filter((c) => {
+          const raw = c.completedAt || c.createdAt || c.date;
+          const dt = raw?.toDate ? raw.toDate() : raw ? new Date(raw) : null;
+          return dt ? dt.toDateString() === todayStr : false;
+        });
+        setTodayCount(todayList.length);
+        setTodayEarnings(
+          todayList.reduce((sum, c) => sum + (Number(c.price) || 0), 0)
+        );
+
+        // Load real reviews
+        const loadedRevs: Array<{ id: string; userName: string; comment: string; rating: number }> = [];
+        for (const colName of ['astrologer_reviews', 'reviews']) {
+          try {
+            const rSnap = await getDocs(query(collection(db, colName), where('astrologerId', '==', targetId)));
+            rSnap.forEach((d) => {
+              const rd = d.data();
+              loadedRevs.push({
+                id: d.id,
+                userName: rd.userName || rd.customerName || 'Seeker',
+                comment: rd.comment || rd.review || rd.feedback || '',
+                rating: Number(rd.rating || rd.stars || 5),
+              });
+            });
+          } catch {}
+        }
+        setRecentReviews(loadedRevs.slice(0, 5));
+        if (loadedRevs.length > 0) {
+          const avg = loadedRevs.reduce((acc, item) => acc + item.rating, 0) / loadedRevs.length;
+          setRating(Number(avg.toFixed(1)));
+          setReviewsCount(loadedRevs.length);
         }
       } catch (e) {
         console.warn('Astrologer load error:', e);
@@ -308,6 +379,17 @@ function AstrologerDashboardContent() {
 
   const handleRequestFullTime = async () => {
     setRequestSent(true);
+    const activeId = auth.currentUser?.uid || currentId;
+    if (activeId) {
+      await setDoc(
+        doc(db, 'astrologers', activeId),
+        {
+          fullTimeApprovalRequested: true,
+          fullTimeApprovalRequestedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
     toast.success('Full-Time Approval request dispatched to the Admin Verification Committee!');
   };
 
@@ -756,25 +838,38 @@ function AstrologerDashboardContent() {
         </div>
       )}
 
-      {/* Metrics Grid */}
+      {/* Metrics Grid (Real Firestore Values & Admin CMS Labels) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {[
           {
-            label: "Today's Earnings",
-            value: '₹1,240',
+            label: cmsDash.todayEarningsLabel || "Today's Earnings",
+            value: `₹${todayEarnings.toLocaleString()}`,
             icon: IndianRupee,
-            trend: '+12%',
-            isPositive: true,
+            subtext: `${todayCount} ${cmsDash.todayCompletedSuffix || 'completed today'}`,
           },
-          { label: 'Active Chats', value: '3', icon: MessageSquare, trend: '+2', isPositive: true },
           {
-            label: 'Total Consultations',
-            value: '142',
-            icon: Users,
-            trend: '+18%',
-            isPositive: true,
+            label: cmsDash.activeQueueLabel || 'Active Queue',
+            value: String(activeCalls.length),
+            icon: MessageSquare,
+            subtext: isOnline
+              ? (cmsDash.queueListeningLabel || 'Live & Listening')
+              : (cmsDash.queuePausedLabel || 'Queue Paused'),
           },
-          { label: 'Average Rating', value: '4.8', icon: Star, trend: '+0.1', isPositive: true },
+          {
+            label: cmsDash.totalConsultationsLabel || 'Total Consultations',
+            value: String(consultationsCompleted),
+            icon: Users,
+            subtext: cmsDash.allTimeCompletedLabel || 'All-time completed',
+          },
+          {
+            label: cmsDash.averageRatingLabel || 'Average Rating',
+            value: reviewsCount > 0 && rating > 0 ? `${rating.toFixed(1)} ★` : '0.0 ★',
+            icon: Star,
+            subtext:
+              reviewsCount > 0
+                ? `${reviewsCount} ${cmsDash.verifiedReviewsSuffix || 'verified reviews'}`
+                : (cmsDash.noReviewsCountLabel || 'No reviews yet'),
+          },
         ].map((stat, i) => {
           const Icon = stat.icon;
           return (
@@ -795,12 +890,7 @@ function AstrologerDashboardContent() {
                 </div>
               </div>
               <div className="mt-4 flex items-center gap-2">
-                <span
-                  className={`text-xs font-semibold ${stat.isPositive ? 'text-green-400' : 'text-red-400'} flex items-center gap-1`}
-                >
-                  <TrendingUp size={12} /> {stat.trend}
-                </span>
-                <span className="text-xs text-muted-foreground">vs last week</span>
+                <span className="text-xs font-semibold text-muted-foreground">{stat.subtext}</span>
               </div>
             </motion.div>
           );
@@ -808,62 +898,74 @@ function AstrologerDashboardContent() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Recent Reviews */}
+        {/* Recent Reviews (Real Firestore Reviews) */}
         <div className="glass-card-light dark:glass-card p-6 rounded-2xl border border-border lg:col-span-2">
-          <h3 className="text-lg font-bold text-foreground mb-6">Recent Customer Reviews</h3>
-          <div className="space-y-4">
-            {[1, 2, 3].map((_, i) => (
-              <div key={i} className="flex gap-4 p-4 rounded-xl bg-muted/30">
-                <div className="w-10 h-10 rounded-full bg-accent/20 flex items-center justify-center shrink-0">
-                  <User size={18} className="text-accent" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-semibold text-sm">Customer {i + 1}</span>
-                    <div className="flex items-center text-accent">
-                      <Star size={12} fill="currentColor" />
-                      <Star size={12} fill="currentColor" />
-                      <Star size={12} fill="currentColor" />
-                      <Star size={12} fill="currentColor" />
-                      <Star size={12} fill="currentColor" />
-                    </div>
+          <h3 className="text-lg font-bold text-foreground mb-6">
+            {cmsDash.reviewsSectionTitle || 'Recent Customer Reviews'}
+          </h3>
+          {recentReviews.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-6 text-center">
+              {cmsDash.noReviewsEmptyText ||
+                'No customer reviews yet. Completed consultations with seeker feedback will appear here.'}
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {recentReviews.map((rev) => (
+                <div key={rev.id} className="flex gap-4 p-4 rounded-xl bg-muted/30">
+                  <div className="w-10 h-10 rounded-full bg-accent/20 flex items-center justify-center shrink-0">
+                    <User size={18} className="text-accent" />
                   </div>
-                  <p className="text-sm text-muted-foreground">
-                    "Excellent consultation. Very accurate predictions and helpful remedies
-                    provided."
-                  </p>
+                  <div>
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="font-semibold text-sm">{rev.userName}</span>
+                      <div className="flex items-center text-accent">
+                        {[...Array(Math.max(1, Math.min(5, Math.round(rev.rating))))].map((_, idx) => (
+                          <Star key={idx} size={12} fill="currentColor" />
+                        ))}
+                      </div>
+                    </div>
+                    {rev.comment ? (
+                      <p className="text-sm text-muted-foreground">&ldquo;{rev.comment}&rdquo;</p>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Upcoming Appointments */}
+        {/* Upcoming Appointments (Real Pending/Active Consultations) */}
         <div className="glass-card-light dark:glass-card p-6 rounded-2xl border border-border">
-          <h3 className="text-lg font-bold text-foreground mb-6">Upcoming Sessions</h3>
-          <div className="space-y-4">
-            {[1, 2].map((_, i) => (
-              <div
-                key={i}
-                className="p-4 rounded-xl border border-border/50 bg-background flex flex-col gap-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold">User {i + 1}</span>
-                  <span className="text-xs font-medium text-accent bg-accent/10 px-2 py-0.5 rounded-full">
-                    {i === 0 ? 'In 10 mins' : 'Tomorrow'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                  <div className="flex items-center gap-1">
-                    <Calendar size={12} /> {i === 0 ? 'Today' : 'Tomorrow'}, 4:00 PM
+          <h3 className="text-lg font-bold text-foreground mb-6">Upcoming &amp; Pending Sessions</h3>
+          {upcomingSessions.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-6 text-center">
+              {cmsDash.noRequestsTitle || 'No incoming requests at the moment'}
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {upcomingSessions.map((sess) => (
+                <div
+                  key={sess.id}
+                  className="p-4 rounded-xl border border-border/50 bg-background flex flex-col gap-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold">{sess.customerName || 'Customer'}</span>
+                    <span className="text-xs font-medium text-accent bg-accent/10 px-2 py-0.5 rounded-full uppercase">
+                      {sess.status}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <Phone size={12} /> Call
+                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-1">
+                      <Calendar size={12} /> {sess.duration || 10} mins
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Phone size={12} /> {sess.type === 'video' ? 'Video' : 'Audio'}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

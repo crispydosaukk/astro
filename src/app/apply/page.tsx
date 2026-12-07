@@ -907,7 +907,7 @@ function CandidateApplyPortal() {
         whatsappCountryCode: sameAsPhone ? phoneCountryCode : whatsappCountryCode,
         location: location.trim(),
         city: location.trim(),
-        source: source || 'Direct Intake',
+        source: source || 'Website',
         campaignName: campaignName || '',
         campaign: campaignName || '',
         specialisations: finalSpecialisations,
@@ -938,6 +938,8 @@ function CandidateApplyPortal() {
         languages: finalLanguages,
         assessmentLanguage,
         preferredAssessmentLanguage: assessmentLanguage,
+        platform: 'website',
+        submittedFrom: 'Website',
         directSubmission: true,
         theoryScore: 0,
         chartCaseScore: 0,
@@ -1362,7 +1364,7 @@ function CandidateApplyPortal() {
         phoneCountryCode,
         whatsappCountryCode: sameAsPhone ? phoneCountryCode : whatsappCountryCode,
         location,
-        source: source || 'Direct Intake',
+        source: source || 'Website',
         campaignName: campaignName || '',
         campaign: campaignName || '',
         specialisations: [
@@ -1407,6 +1409,8 @@ function CandidateApplyPortal() {
         assessmentDurationSeconds: finalAssessmentSec,
         assessmentDurationFormatted: formattedAssessment,
         assessmentLanguage,
+        platform: 'website',
+        submittedFrom: 'Website',
         // Dynamic Scoring & Assessment Configuration
         passingThreshold,
         theoryWeight,
@@ -3362,10 +3366,13 @@ function CandidateApplyPortal() {
                 {cmsApply.texts?.confirmationBadge || 'Application Status: In Process / Under Human Review'}
               </span>
               <h2 className="text-2xl font-bold text-foreground mt-3">
-                {name ? `${name} Ji · ` : ''}{cmsApply.texts?.confirmationTitle || 'Application Submitted Successfully!'}
+                {name ? `${name.trim()} Ji · ` : ''}{cmsApply.texts?.confirmationTitle || 'Application Submitted Successfully!'}
               </h2>
               <p className="text-sm text-muted-foreground max-w-lg mx-auto">
-                {(cmsApply.texts?.confirmationDesc || 'Thank you, {name} Ji. Your personal details and documents have been securely submitted for administrative verification.').replace(/\{name\}/g, name || 'Candidate')}
+                {(cmsApply.texts?.confirmationDesc || 'Thank you, {name} Ji. Your personal details and documents have been securely submitted for administrative verification.')
+                  .replace(/\{name\}/g, (name || 'Candidate').trim())
+                  .replace(/\{phone\}/g, `${phoneCountryCode} ${phone}`.trim())
+                  .replace(/\{email\}/g, (email || '').trim())}
               </p>
             </div>
 
@@ -3383,21 +3390,35 @@ function CandidateApplyPortal() {
               <div className="grid grid-cols-3 gap-3 pt-3 border-t border-border">
                 <div className="text-center">
                   <p className="text-sm font-extrabold text-foreground">
-                    {aadhaarDocument ? '✓ Attached' : aadhaarNumber ? 'Provided' : 'Optional'}
+                    {aadhaarDocument
+                      ? (cmsApply.texts?.kycAttachedLabel || '✓ Attached')
+                      : aadhaarNumber
+                      ? (cmsApply.texts?.kycProvidedLabel || 'Provided')
+                      : (cmsApply.texts?.kycOptionalLabel || 'Optional')}
                   </p>
-                  <p className="text-2xs text-muted-foreground mt-0.5">Aadhaar KYC</p>
+                  <p className="text-2xs text-muted-foreground mt-0.5">
+                    {cmsApply.texts?.aadhaarKycLabel || 'Aadhaar KYC'}
+                  </p>
                 </div>
                 <div className="text-center border-x border-border">
                   <p className="text-sm font-extrabold text-foreground">
-                    {panDocument ? '✓ Attached' : panNumber ? 'Provided' : 'Optional'}
+                    {panDocument
+                      ? (cmsApply.texts?.kycAttachedLabel || '✓ Attached')
+                      : panNumber
+                      ? (cmsApply.texts?.kycProvidedLabel || 'Provided')
+                      : (cmsApply.texts?.kycOptionalLabel || 'Optional')}
                   </p>
-                  <p className="text-2xs text-muted-foreground mt-0.5">PAN KYC</p>
+                  <p className="text-2xs text-muted-foreground mt-0.5">
+                    {cmsApply.texts?.panKycLabel || 'PAN KYC'}
+                  </p>
                 </div>
                 <div className="text-center">
                   <p className="text-sm font-extrabold text-foreground">
-                    {otherDocuments.length} Uploaded
+                    {(cmsApply.texts?.certificatesUploadedLabel || '{count} Uploaded').replace(/\{count\}/g, String(otherDocuments.length))}
                   </p>
-                  <p className="text-2xs text-muted-foreground mt-0.5">Certificates</p>
+                  <p className="text-2xs text-muted-foreground mt-0.5">
+                    {cmsApply.texts?.certificatesLabel || 'Certificates'}
+                  </p>
                 </div>
               </div>
             </div>
@@ -3417,7 +3438,10 @@ function CandidateApplyPortal() {
                   ]
               ).map((stepText, idx) => (
                 <p key={idx}>
-                  {idx + 1}. {stepText}
+                  {idx + 1}. {String(stepText)
+                    .replace(/\{name\}/g, (name || 'Candidate').trim())
+                    .replace(/\{phone\}/g, `${phoneCountryCode} ${phone}`.trim())
+                    .replace(/\{email\}/g, (email || '').trim())}
                 </p>
               ))}
             </div>

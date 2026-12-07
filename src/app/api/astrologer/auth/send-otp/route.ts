@@ -1,7 +1,13 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { sendSmtpEmail } from '@/lib/emailSender';
+import { normalizePhoneNumber } from '@/lib/smsSender';
 
 export const dynamic = 'force-dynamic';
+
+const OTP_COLLECTION = 'astrologer_otps';
+const OTP_TTL_MS = 10 * 60 * 1000;
 
 const VALID_APPROVED_STATUSES = [
   'approved',
@@ -66,6 +72,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const phone = body?.phone;
+    const isResend = Boolean(body?.resend);
 
     if (!phone) {
       return NextResponse.json(
@@ -75,15 +82,15 @@ export async function POST(req: NextRequest) {
     }
 
     const rawDigits = String(phone).replace(/\D/g, '');
-    if (rawDigits.length < 10) {
+    if (rawDigits.length < 8) {
       return NextResponse.json(
-        { success: false, error: 'Please enter a valid 10-digit mobile number.' },
+        { success: false, error: 'Please enter a valid mobile number.' },
         { status: 400 }
       );
     }
 
     const last10 = rawDigits.slice(-10);
-    const cleanPhone = '91' + last10;
+    const cleanPhone = normalizePhoneNumber(String(phone));
 
     let foundRecord: any = null;
     let sourceCollection: 'astrologers' | 'candidates' = 'astrologers';
@@ -186,64 +193,145 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 5. Astrologer is registered and fully approved: Send OTP via MSG91
+    // 5. Astrologer is registered and fully approved: generate & dispatch 4-digit OTP via MSG91 + Email backup
     const authKey = process.env.MSG91_AUTH_KEY;
     const templateId = process.env.MSG91_TEMPLATE_ID;
+    const otpDocRef = adminDb.collection(OTP_COLLECTION).doc(last10);
+    const astrologerName = foundRecord.name || 'Astrologer';
+    const astrologerEmail = String(foundRecord.email || '').trim();
+
+    // Reuse active non-expired OTP on resend if available, otherwise generate fresh 4-digit code
+    let activeOtp = '';
+    let shouldRetryMsg91 = false;
+    if (isResend) {
+      try {
+        const existingSnap = await otpDocRef.get();
+        const existing = existingSnap.data();
+        if (existing?.otp && Number(existing.expiresAt || 0) > Date.now() + 60 * 1000) {
+          activeOtp = String(existing.otp);
+          shouldRetryMsg91 = true;
+        }
+      } catch {}
+    }
+
+    if (!activeOtp) {
+      activeOtp = String(crypto.randomInt(1000, 10000));
+    }
+
+    try {
+      await otpDocRef.set({
+        otp: activeOtp,
+        phone: cleanPhone,
+        last10,
+        astrologerId: foundRecord.id,
+        expiresAt: Date.now() + OTP_TTL_MS,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (storeErr) {
+      console.warn('Could not persist astrologer OTP in Firestore:', storeErr);
+    }
 
     if (!authKey || !templateId) {
       return NextResponse.json({
         success: true,
         message: 'OTP sent successfully (Simulated mode)',
         isSimulated: true,
+        isTest: true,
         astrologer: {
           id: foundRecord.id,
-          name: foundRecord.name || 'Astrologer',
+          name: astrologerName,
           phone: cleanPhone,
-          email: foundRecord.email || '',
+          email: astrologerEmail,
         },
       });
     }
 
-    const msg91Url = `https://control.msg91.com/api/v5/otp?template_id=${templateId}&mobile=${cleanPhone}&otp_length=4`;
+    let smsDispatched = false;
+    let smsErrorMessage = '';
 
     try {
-      const msgRes = await fetch(msg91Url, {
-        method: 'POST',
+      const msgUrl = shouldRetryMsg91
+        ? `https://control.msg91.com/api/v5/otp/retry?retrytype=text&mobile=${cleanPhone}`
+        : `https://control.msg91.com/api/v5/otp?template_id=${templateId}&mobile=${cleanPhone}&otp=${activeOtp}&otp_length=4`;
+
+      const msgRes = await fetch(msgUrl, {
+        method: shouldRetryMsg91 ? 'GET' : 'POST',
         headers: {
           authkey: authKey,
-          'Content-Type': 'application/json',
+          ...(shouldRetryMsg91 ? {} : { 'Content-Type': 'application/json' }),
         },
       });
 
       const data = await msgRes.json().catch(() => ({}));
-      console.log('MSG91 Astrologer OTP Send Response:', data);
+      console.log('MSG91 Astrologer OTP Response:', data);
 
-      if (data.type === 'error') {
-        // If MSG91 gives rate limit error in dev, still allow proceeding
-        return NextResponse.json(
-          {
-            success: false,
-            error: data.message || 'Failed to dispatch OTP via SMS. Please try again in a few moments.',
-          },
-          { status: 400 }
-        );
+      if (msgRes.ok && data.type !== 'error') {
+        smsDispatched = true;
+      } else {
+        smsErrorMessage = data.message || 'MSG91 SMS delivery failed.';
+        // If retry failed (e.g. session expired on MSG91 side), immediately send fresh OTP request
+        if (shouldRetryMsg91) {
+          const freshUrl = `https://control.msg91.com/api/v5/otp?template_id=${templateId}&mobile=${cleanPhone}&otp=${activeOtp}&otp_length=4`;
+          const freshRes = await fetch(freshUrl, {
+            method: 'POST',
+            headers: {
+              authkey: authKey,
+              'Content-Type': 'application/json',
+            },
+          });
+          const freshData = await freshRes.json().catch(() => ({}));
+          if (freshRes.ok && freshData.type !== 'error') {
+            smsDispatched = true;
+            smsErrorMessage = '';
+          }
+        }
       }
     } catch (smsErr: any) {
       console.error('Error sending SMS via MSG91:', smsErr);
+      smsErrorMessage = 'SMS service temporarily unavailable.';
+    }
+
+    // Send backup OTP copy to astrologer's registered email if available (non-blocking if SMS succeeded)
+    let emailDispatched = false;
+    if (astrologerEmail && astrologerEmail.includes('@')) {
+      try {
+        const emailResult = await sendSmtpEmail({
+          to: astrologerEmail,
+          subject: `${activeOtp} is your AstroParihar Astrologer Portal OTP`,
+          candidateName: astrologerName,
+          candidateId: foundRecord.id,
+          body: `Namaste ${astrologerName} Ji,\n\nYour 4-digit verification code for signing in to the AstroParihar Astrologer Portal is:\n\n${activeOtp}\n\nThis code is valid for 10 minutes. Never share this OTP with anyone.\n\nOm Tat Sat,\nAstroParihar Verification Team`,
+        });
+        emailDispatched = Boolean(emailResult?.success);
+      } catch (mailErr) {
+        console.warn('Astrologer OTP backup email notice:', mailErr);
+      }
+    }
+
+    if (!smsDispatched && !emailDispatched) {
       return NextResponse.json(
-        { success: false, error: 'SMS service temporarily unavailable. Please try again.' },
+        {
+          success: false,
+          error: smsErrorMessage || 'Failed to dispatch OTP. Please try again in a few moments.',
+        },
         { status: 500 }
       );
     }
 
     return NextResponse.json({
       success: true,
-      message: 'OTP sent successfully to your registered mobile number.',
+      smsSent: smsDispatched,
+      emailSent: emailDispatched,
+      message: smsDispatched
+        ? emailDispatched
+          ? '4-digit OTP sent to your registered mobile number and email.'
+          : '4-digit OTP sent successfully to your registered mobile number.'
+        : 'Verification code sent to your registered email address.',
       astrologer: {
         id: foundRecord.id,
-        name: foundRecord.name || 'Astrologer',
+        name: astrologerName,
         phone: cleanPhone,
-        email: foundRecord.email || '',
+        email: astrologerEmail,
       },
     });
   } catch (err: any) {

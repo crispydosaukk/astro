@@ -615,8 +615,16 @@ export default function AdminAstrologerFormBuilder({
                 { label: 'Confirmation Heading', key: 'confirmationTitle' as const },
                 { label: 'Status Card Heading', key: 'confirmationStatusTitle' as const },
                 { label: 'Status Card Value', key: 'confirmationStatusValue' as const },
+                { label: 'KYC Attached State Value', key: 'kycAttachedLabel' as const },
+                { label: 'KYC Number Provided State Value', key: 'kycProvidedLabel' as const },
+                { label: 'KYC Optional State Value', key: 'kycOptionalLabel' as const },
+                { label: 'Aadhaar KYC Metric Label', key: 'aadhaarKycLabel' as const },
+                { label: 'PAN KYC Metric Label', key: 'panKycLabel' as const },
+                { label: 'Certificates Count Text ({count})', key: 'certificatesUploadedLabel' as const },
+                { label: 'Certificates Metric Label', key: 'certificatesLabel' as const },
                 { label: 'What Happens Next Title', key: 'whatHappensNextTitle' as const },
-                { label: 'Return Home Button Label', key: 'returnHomeLabel' as const },
+                { label: 'Return to Astrologer Sign In Button (App)', key: 'returnToSignInLabel' as const },
+                { label: 'Return Home Button Label (Web)', key: 'returnHomeLabel' as const },
                 { label: 'Reference ID Prefix', key: 'referencePrefix' as const },
               ].map((item) => (
                 <div key={item.key}>

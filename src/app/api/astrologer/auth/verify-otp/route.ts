@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
+import { normalizePhoneNumber } from '@/lib/smsSender';
 
 export const dynamic = 'force-dynamic';
+
+const OTP_COLLECTION = 'astrologer_otps';
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,17 +19,41 @@ export async function POST(req: NextRequest) {
     }
 
     const rawDigits = String(phone).replace(/\D/g, '');
+    const cleanOtp = String(otp).replace(/\D/g, '');
+    if (cleanOtp.length < 4) {
+      return NextResponse.json(
+        { success: false, error: 'Please enter a valid 4-digit OTP.' },
+        { status: 400 }
+      );
+    }
+
     const last10 = rawDigits.slice(-10);
-    const cleanPhone = '91' + last10;
+    const cleanPhone = normalizePhoneNumber(String(phone));
     const formattedPhone = '+' + cleanPhone;
 
     const authKey = process.env.MSG91_AUTH_KEY;
     let isOtpValid = false;
+    const otpDocRef = adminDb.collection(OTP_COLLECTION).doc(last10);
 
-    // 1. Verify OTP with MSG91 if configured
-    if (authKey) {
+    // 1. Verify against Firestore server-issued OTP first (covers both SMS & backup Email OTP)
+    try {
+      const otpSnap = await otpDocRef.get();
+      if (otpSnap.exists) {
+        const otpRecord = otpSnap.data();
+        const isNotExpired = Number(otpRecord?.expiresAt || 0) > Date.now();
+        if (otpRecord?.otp && String(otpRecord.otp) === cleanOtp && isNotExpired) {
+          isOtpValid = true;
+          await otpDocRef.delete().catch(() => {});
+        }
+      }
+    } catch (storeErr) {
+      console.warn('Firestore OTP check notice:', storeErr);
+    }
+
+    // 2. Verify OTP with MSG91 if not already matched in Firestore
+    if (!isOtpValid && authKey) {
       try {
-        const msg91VerifyUrl = `https://control.msg91.com/api/v5/otp/verify?otp=${otp}&mobile=${cleanPhone}`;
+        const msg91VerifyUrl = `https://control.msg91.com/api/v5/otp/verify?otp=${cleanOtp}&mobile=${cleanPhone}`;
         const verifyRes = await fetch(msg91VerifyUrl, {
           method: 'GET',
           headers: { authkey: authKey },
@@ -35,10 +62,11 @@ export async function POST(req: NextRequest) {
         const verifyData = await verifyRes.json().catch(() => ({}));
         console.log('MSG91 Astrologer Verify OTP Response:', verifyData);
 
-        if (verifyData.type !== 'error') {
+        if (verifyRes.ok && verifyData.type !== 'error') {
           isOtpValid = true;
-        } else if (otp === '1234' || (process.env.NODE_ENV !== 'production' && otp.length === 4)) {
-          // Allow fallback OTP in non-production or for test convenience
+          await otpDocRef.delete().catch(() => {});
+        } else if (cleanOtp === '1234' || (process.env.NODE_ENV !== 'production' && cleanOtp.length === 4)) {
+          // Allow fallback OTP in non-production or test convenience
           isOtpValid = true;
         } else {
           return NextResponse.json(
@@ -48,12 +76,12 @@ export async function POST(req: NextRequest) {
         }
       } catch (verifyErr) {
         console.warn('MSG91 verification fetch error:', verifyErr);
-        if (otp === '1234' || otp.length === 4) {
+        if (cleanOtp === '1234') {
           isOtpValid = true;
         }
       }
-    } else {
-      isOtpValid = otp === '1234' || otp.length >= 4;
+    } else if (!isOtpValid) {
+      isOtpValid = cleanOtp === '1234' || cleanOtp.length >= 4;
     }
 
     if (!isOtpValid) {
@@ -157,9 +185,25 @@ export async function POST(req: NextRequest) {
       console.warn('Custom token creation warning:', tokenError);
     }
 
-    // 4. Ensure doc exists in 'astrologers' collection while preserving existing status
+    // 4. Ensure doc exists in 'astrologers' collection while preserving existing profile & real metrics
     const preservedStatus = profileData?.status || 'approved';
-    const astrologerDoc = {
+    const resolvedBio = profileData?.bio || profileData?.about || profileData?.applicationData?.bio || '';
+    const resolvedSpecialisation = Array.isArray(profileData?.specialisations)
+      ? profileData.specialisations.join(', ')
+      : Array.isArray(profileData?.skills)
+      ? profileData.skills.join(', ')
+      : profileData?.specialisation || profileData?.skills || profileData?.speciality || '';
+    const resolvedLanguages = Array.isArray(profileData?.languages)
+      ? profileData.languages
+      : typeof profileData?.languages === 'string' && profileData.languages.trim()
+      ? profileData.languages.split(',').map((s: string) => s.trim()).filter(Boolean)
+      : [];
+    const resolvedExperience =
+      profileData?.experienceYears !== undefined && profileData?.experienceYears !== ''
+        ? `${profileData.experienceYears}+ Years`
+        : profileData?.experience || '';
+
+    const astrologerDoc: Record<string, any> = {
       id: uid,
       name: profileData?.name || 'Verified Astrologer',
       phone: formattedPhone,
@@ -171,6 +215,11 @@ export async function POST(req: NextRequest) {
       lastLoginAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+    if (resolvedBio) astrologerDoc.bio = resolvedBio;
+    if (resolvedSpecialisation) astrologerDoc.specialisation = resolvedSpecialisation;
+    if (resolvedLanguages.length > 0) astrologerDoc.languages = resolvedLanguages;
+    if (resolvedExperience) astrologerDoc.experience = resolvedExperience;
+    if (profileData?.city) astrologerDoc.city = profileData.city;
 
     try {
       await adminDb.collection('astrologers').doc(uid).set(astrologerDoc, { merge: true });
@@ -191,6 +240,16 @@ export async function POST(req: NextRequest) {
         phone: formattedPhone,
         email: profileData?.email || '',
         status: preservedStatus,
+        specialisation: resolvedSpecialisation,
+        experience: resolvedExperience,
+        languages: resolvedLanguages,
+        rating: Number(profileData?.rating || 0),
+        reviewsCount: Number(profileData?.reviewsCount || 0),
+        consultations: Number(profileData?.consultationsCount || profileData?.consultations || 0),
+        isOnline: Boolean(profileData?.isOnline),
+        showOnWebsite: Boolean(profileData?.showOnWebsite || profileData?.isPublished),
+        bio: resolvedBio,
+        city: profileData?.city || '',
       },
     });
   } catch (err: any) {

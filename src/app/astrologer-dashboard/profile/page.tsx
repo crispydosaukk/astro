@@ -254,14 +254,14 @@ export default function ProfilePage() {
               <div className="p-3 rounded-2xl bg-muted/40 border border-border text-center">
                 <span className="text-muted-foreground block text-[10px]">Rating</span>
                 <span className="font-bold text-[#C9952B] flex items-center justify-center gap-1 mt-0.5">
-                  <Star size={12} fill="currentColor" /> {profile.rating || 4.9} (
-                  {profile.reviewsCount || profile.reviews || 2847})
+                  <Star size={12} fill="currentColor" /> {Number(profile.rating || 0).toFixed(1)} (
+                  {profile.reviewsCount || profile.reviews || 0})
                 </span>
               </div>
               <div className="p-3 rounded-2xl bg-muted/40 border border-border text-center">
                 <span className="text-muted-foreground block text-[10px]">Consultations</span>
                 <span className="font-bold text-foreground block mt-0.5">
-                  {(profile.consultations || 12480).toLocaleString()}
+                  {(profile.consultationsCount || profile.consultations || 0).toLocaleString()}
                 </span>
               </div>
             </div>

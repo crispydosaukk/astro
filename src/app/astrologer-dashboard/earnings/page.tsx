@@ -113,7 +113,7 @@ export default function EarningsPage() {
           <p className="text-sm font-medium text-muted-foreground mb-1">Next Payout Date</p>
           <h2 className="text-2xl font-bold text-foreground mt-2 flex items-center gap-2">
             <Calendar size={24} className="text-accent" />
-            01 Aug 2026
+            {format(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1), 'dd MMM yyyy')}
           </h2>
           <p className="mt-4 text-sm text-muted-foreground">
             Automatic payouts process on the 1st of every month.
