@@ -645,7 +645,10 @@ export async function runUnifiedAiConsultation(input: UnifiedAiConsultationInput
   }
 
   let chart: ReturnType<typeof calculateBirthChartData> | null = null;
-  if (birthInfo.dob) {
+  const hasValidDob =
+    Boolean(birthInfo.dob) &&
+    !/not\s+specified|sign\s+in/i.test(String(birthInfo.dob || ''));
+  if (hasValidDob && birthInfo.dob) {
     try {
       const coords = resolveCityCoordinates(
         birthInfo.pob || 'New Delhi, India',
@@ -654,8 +657,8 @@ export async function runUnifiedAiConsultation(input: UnifiedAiConsultationInput
       );
       chart = calculateBirthChartData(
         birthInfo.dob,
-        birthInfo.tob || '12:00 PM',
-        birthInfo.pob || 'New Delhi, India',
+        birthInfo.tob && !/not\s+specified|sign\s+in/i.test(birthInfo.tob) ? birthInfo.tob : '12:00 PM',
+        birthInfo.pob && !/not\s+specified|sign\s+in/i.test(birthInfo.pob) ? birthInfo.pob : 'New Delhi, India',
         coords.lat,
         coords.lon,
         birthInfo.name,
@@ -978,6 +981,7 @@ MANDATORY LANGUAGE REQUIREMENT (CRITICAL):
 - Selected Language: **${language.toUpperCase()}** (${scriptName}).
 - You MUST generate your entire consultation response 100% in ${language} using ${scriptName}.
 ${isIndic ? `- Even if the devotee asks in English, respond 100% in ${language} (${scriptName}).` : ''}
+- ACTIVE DEVOTEE PROFILE OVERRIDE: Address "${birthInfo.name || 'Devotee'}" strictly using ONLY the Janam Kundli below (DOB: ${birthInfo.dob || 'Not specified'}, TOB: ${birthInfo.tob || '12:00 PM'}, POB: ${birthInfo.pob || 'New Delhi, India'}). If previous messages in conversation history mention another person's name or DOB, ignore them completely.
 - NEVER ask questions back to the devotee at the end of your response.${userContext}${userMemoryContext}${birthChartSummary}${evidencePrompt}
 
 ${isRemedyRequested ? ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES : ''}
@@ -1114,7 +1118,14 @@ You MUST respond STRICTLY in JSON format matching this schema:
     try {
       const data = await response.json();
       const rawText = data.choices?.[0]?.message?.content || '{}';
-      parsed = safeParseAIJson(rawText) || {};
+      const parsedJson = safeParseAIJson(rawText);
+      if (parsedJson && typeof parsedJson === 'object' && Object.keys(parsedJson).length > 0) {
+        parsed = parsedJson;
+      } else if (typeof rawText === 'string' && rawText.trim().length > 20 && !rawText.trim().startsWith('{')) {
+        parsed = { reply: rawText.trim() };
+      } else {
+        parsed = {};
+      }
     } catch {
       parsed = {};
     }

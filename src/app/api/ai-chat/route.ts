@@ -194,18 +194,23 @@ export async function POST(req: Request) {
     }
 
     // 4. Build Devotee Birth Profile (Web userInfo + Firestore + text extraction)
-    const rawCandidateName = userInfo?.name || userData?.name || '';
+    const sanitizeField = (val: any): string => {
+      const s = typeof val === 'string' ? val.trim() : '';
+      return !s || /not\s+specified|sign\s+in/i.test(s) ? '' : s;
+    };
+    const rawCandidateName = sanitizeField(userInfo?.name) || sanitizeField(userData?.name) || '';
     const cleanUserName =
       !rawCandidateName || /admin|super/i.test(rawCandidateName) ? 'Devotee' : rawCandidateName;
     const birthInfo = {
       name: cleanUserName,
-      gender: userInfo?.gender || userData?.gender || 'Devotee',
-      dob: userInfo?.dob || userData?.dob,
-      tob: userInfo?.tob || userInfo?.time || userData?.tob || '12:00 PM',
-      pob: userInfo?.pob || userInfo?.place || userData?.pob || 'New Delhi, India',
-      lat: userInfo?.lat || userData?.lat || '',
-      lon: userInfo?.lon || userData?.lon || '',
+      gender: sanitizeField(userInfo?.gender) || sanitizeField(userData?.gender) || 'Devotee',
+      dob: sanitizeField(userInfo?.dob) || sanitizeField(userData?.dob) || undefined,
+      tob: sanitizeField(userInfo?.tob) || sanitizeField(userInfo?.time) || sanitizeField(userData?.tob) || '12:00 PM',
+      pob: sanitizeField(userInfo?.pob) || sanitizeField(userInfo?.place) || sanitizeField(userData?.pob) || 'New Delhi, India',
+      lat: sanitizeField(userInfo?.lat) || sanitizeField(userData?.lat) || '',
+      lon: sanitizeField(userInfo?.lon) || sanitizeField(userData?.lon) || '',
     };
+    const activeProfileKey = `${cleanUserName.toLowerCase()}|${birthInfo.dob || ''}`;
 
     if (Array.isArray(messages) && messages.length > 0) {
       const allUserTexts = messages
@@ -245,18 +250,23 @@ export async function POST(req: Request) {
       const memorySnap = await userRef
         .collection('ai_astrology_memory')
         .orderBy('createdAt', 'desc')
-        .limit(3)
+        .limit(8)
         .get();
 
       if (!memorySnap.empty) {
-        const pastSessions = memorySnap.docs.map((d: any) => d.data());
+        const pastSessions = memorySnap.docs
+          .map((d: any) => d.data())
+          .filter((s: any) => !s.profileKey || s.profileKey === activeProfileKey)
+          .slice(0, 3);
         const sessionLines = pastSessions
           .map(
             (s: any) =>
               `- [${s.date || 'Previous Session'}]: Devotee asked about "${s.topic || s.inquiry}". Prediction given: "${s.prediction || 'Guided'}". Active Remedy: ${s.prescribedHomam || 'Vedic Upaya'}.`
           )
           .join('\n');
-        userMemoryContext = `\n\nLONGITUDINAL DEVOTEE MEMORY (PAST SESSIONS):\n${sessionLines}\n*DIRECTIVE: Acknowledge their continuing spiritual journey when relevant. Do not ask for birth details again if they are already recorded.*`;
+        if (sessionLines) {
+          userMemoryContext = `\n\nLONGITUDINAL DEVOTEE MEMORY (PAST SESSIONS FOR ${cleanUserName}):\n${sessionLines}\n*DIRECTIVE: Acknowledge their continuing spiritual journey when relevant. Do not ask for birth details again if they are already recorded.*`;
+        }
       }
 
       const predSnap = await userRef
@@ -292,6 +302,7 @@ export async function POST(req: Request) {
 
       await userRef.collection('ai_astrology_memory').add({
         date: sessionDate,
+        profileKey: activeProfileKey,
         topic: result.evidence?.domainTitle || result.latestUserMessage.slice(0, 60),
         inquiry: result.latestUserMessage.slice(0, 150),
         conclusion: result.parsed?.conclusion || result.replyContent.slice(0, 200),

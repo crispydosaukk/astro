@@ -306,6 +306,31 @@ function getWelcomeMessage(lang: string, name: string, astroName: string = 'Acha
   };
 }
 
+function renderInlineMarkdownWeb(text: string, isUser: boolean) {
+  return text.split('**').map((chunk, j) => {
+    if (j % 2 === 1) {
+      return (
+        <strong
+          key={j}
+          className={isUser ? 'text-[#111B21] font-bold' : 'text-[#075E54] font-bold'}
+        >
+          {chunk.replace(/\*/g, '')}
+        </strong>
+      );
+    }
+    // Parse single *italic* spans cleanly without leaving raw '*' symbols
+    return chunk.split(/\*([^*\n]+)\*/g).map((sub, sIdx) =>
+      sIdx % 2 === 1 ? (
+        <em key={`${j}_${sIdx}`} className="italic">
+          {sub}
+        </em>
+      ) : (
+        sub.replace(/\*/g, '')
+      )
+    );
+  });
+}
+
 function renderFormattedMessageContent(rawContent: string, isUser: boolean) {
   if (!rawContent) return null;
 
@@ -396,29 +421,18 @@ function renderFormattedMessageContent(rawContent: string, isUser: boolean) {
         if (
           lines.length > 1 &&
           lines.every(
-            (l) => l.startsWith('•') || l.startsWith('-') || /^\d+[\.\)]/.test(l)
+            (l) => l.startsWith('•') || l.startsWith('-') || /^\*\s+/.test(l) || /^\d+[\.\)]/.test(l)
           )
         ) {
           return (
             <ul key={idx} className="space-y-1.5 pl-1 my-1.5">
               {lines.map((line, lIdx) => {
-                const cleanLine = line.replace(/^[•\-\d\.\)]\s*/, '').trim();
+                const cleanLine = line.replace(/^[•\-\*\d\.\)]\s*/, '').trim();
                 return (
                   <li key={lIdx} className="flex items-start gap-1.5 text-xs leading-relaxed">
                     <span className={isUser ? 'text-[#075E54] font-bold shrink-0' : 'text-[#25D366] font-bold shrink-0'}>•</span>
                     <span>
-                      {cleanLine.split('**').map((chunk, j) =>
-                        j % 2 === 1 ? (
-                          <strong
-                            key={j}
-                            className={isUser ? 'text-[#111B21] font-bold' : 'text-[#075E54] font-bold'}
-                          >
-                            {chunk}
-                          </strong>
-                        ) : (
-                          chunk
-                        )
-                      )}
+                      {renderInlineMarkdownWeb(cleanLine, isUser)}
                     </span>
                   </li>
                 );
@@ -430,18 +444,7 @@ function renderFormattedMessageContent(rawContent: string, isUser: boolean) {
         // Regular paragraph
         return (
           <p key={idx} className="text-xs leading-relaxed whitespace-pre-line">
-            {block.split('**').map((chunk, j) =>
-              j % 2 === 1 ? (
-                <strong
-                  key={j}
-                  className={isUser ? 'text-[#111B21] font-bold' : 'text-[#075E54] font-bold'}
-                >
-                  {chunk}
-                </strong>
-              ) : (
-                chunk
-              )
-            )}
+            {renderInlineMarkdownWeb(block, isUser)}
           </p>
         );
       })}
@@ -1476,7 +1479,7 @@ export default function AIChatSidebar() {
                       >
                         {/* Astrological Confidence Badge for AI Responses */}
                         {!isUser && m.structured?.confidence && (
-                          <div className="mb-2.5 flex items-center justify-between gap-2 pb-2 border-b border-[#E5D9C8]">
+                          <div className="mb-2.5 flex flex-col gap-1 pb-2 border-b border-[#E5D9C8]">
                             <div className="flex items-center gap-1.5">
                               {m.structured.confidence === 'Strong' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 font-extrabold text-[10px]">
@@ -1514,7 +1517,7 @@ export default function AIChatSidebar() {
                               )}
                             </div>
                             {m.structured.confidenceRationale && (
-                              <span className="text-[10px] text-muted-foreground truncate max-w-[150px]" title={m.structured.confidenceRationale}>
+                              <span className="text-[10px] text-muted-foreground leading-snug" title={m.structured.confidenceRationale}>
                                 {m.structured.confidenceRationale}
                               </span>
                             )}

@@ -365,25 +365,53 @@ export function resolveCityCoordinates(
 
 // ---------------- ASTRONOMICAL VEDIC CALCULATION HELPERS ----------------
 
+const MONTHS_SHORT: Record<string, number> = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+};
+
 // Parse birth date/time into UTC Date object
 export function parseBirthDateTimeToUTC(dob: string, tob: string, lon?: number, tzOffsetHours?: number): Date {
   let year = 1995;
   let month = 9; // October (0-indexed)
   let day = 15;
 
-  if (dob) {
+  if (dob && !/not\s+specified|sign\s+in/i.test(dob)) {
     const clean = dob.trim().split('T')[0];
     const dmy = clean.match(/^(\d{1,2})[\/\-\.\s]+(\d{1,2})[\/\-\.\s]+(\d{4})$/);
+    const ymd = clean.match(/^(\d{4})[\/\-\.\s]+(\d{1,2})[\/\-\.\s]+(\d{1,2})$/);
+    const dMonY = clean.match(/^(\d{1,2})[\s\-,]+([A-Za-z]{3,9})[\s\-,]+(\d{4})$/);
+    const monDY = clean.match(/^([A-Za-z]{3,9})[\s\-]+(\d{1,2})[\s,]+(\d{4})$/);
+
     if (dmy) {
-      day = parseInt(dmy[1], 10);
-      month = parseInt(dmy[2], 10) - 1;
+      const p1 = parseInt(dmy[1], 10);
+      const p2 = parseInt(dmy[2], 10);
       year = parseInt(dmy[3], 10);
-    } else {
-      const ymd = clean.match(/^(\d{4})[\/\-\.\s]+(\d{1,2})[\/\-\.\s]+(\d{1,2})$/);
-      if (ymd) {
-        year = parseInt(ymd[1], 10);
-        month = parseInt(ymd[2], 10) - 1;
-        day = parseInt(ymd[3], 10);
+      if (p2 > 12 && p1 <= 12) {
+        // MM/DD/YYYY fallback if month > 12
+        month = p1 - 1;
+        day = p2;
+      } else {
+        day = p1;
+        month = p2 - 1;
+      }
+    } else if (ymd) {
+      year = parseInt(ymd[1], 10);
+      month = parseInt(ymd[2], 10) - 1;
+      day = parseInt(ymd[3], 10);
+    } else if (dMonY) {
+      const mIdx = MONTHS_SHORT[dMonY[2].slice(0, 3).toLowerCase()];
+      if (mIdx !== undefined) {
+        day = parseInt(dMonY[1], 10);
+        month = mIdx;
+        year = parseInt(dMonY[3], 10);
+      }
+    } else if (monDY) {
+      const mIdx = MONTHS_SHORT[monDY[1].slice(0, 3).toLowerCase()];
+      if (mIdx !== undefined) {
+        month = mIdx;
+        day = parseInt(monDY[2], 10);
+        year = parseInt(monDY[3], 10);
       }
     }
   }
@@ -3120,8 +3148,33 @@ export function extractCoupleDetails(
     };
   }
 
-  // Case 3B: Single rashi mentioned in text AND user has profile rashi (e.g. devotee Sai Sri Pravalika with Leo matching with Karthik Reddy: Scorpio)
-  if (foundRashis.length === 1 && defaultUser?.rashi) {
+const NON_PERSON_COUPLE_TOPICS = new Set([
+  'career', 'success', 'marriage', 'married', 'wedding', 'love', 'relationship', 'relationships',
+  'job', 'work', 'profession', 'promotion', 'business', 'startup', 'office', 'salary', 'income',
+  'health', 'illness', 'disease', 'wealth', 'money', 'finance', 'financial', 'debt', 'loan',
+  'education', 'exam', 'exams', 'study', 'studies', 'children', 'child', 'baby', 'progeny',
+  'remedy', 'remedies', 'parihar', 'pariharam', 'upaya', 'homa', 'homam', 'havan', 'pooja', 'puja',
+  'mantra', 'yantra', 'gem', 'gemstone', 'ratna', 'rudraksha', 'vastu', 'charity', 'daan',
+  'shani', 'sani', 'saturn', 'jupiter', 'guru', 'rahu', 'ketu', 'mars', 'kuja', 'mangal',
+  'venus', 'shukra', 'mercury', 'budha', 'moon', 'chandra', 'sun', 'surya', 'graha', 'navagraha',
+  'dasha', 'mahadasha', 'antardasha', 'pratyantardasha', 'sade', 'sati', 'dosha', 'dosham', 'manglik',
+  'timing', 'time', 'future', 'life', 'peace', 'growth', 'prosperity', 'happiness', 'luck', 'fortune',
+  'year', 'month', 'day', 'today', 'tomorrow', 'abroad', 'foreign', 'travel', 'visa', 'settlement',
+  'kundli', 'kundali', 'horoscope', 'chart', 'rashi', 'nakshatra', 'lagna', 'ascendant', 'transits',
+  'transit', 'gochar', 'partner', 'spouse', 'husband', 'wife', 'groom', 'bride', 'someone', 'anyone',
+  'my', 'me', 'myself', 'i', 'you', 'us', 'him', 'her', 'the', 'a', 'an', 'this', 'that',
+]);
+
+function isValidPartnerPersonName(name: string): boolean {
+  if (!name || name === 'Partner' || name.length < 2) return false;
+  const words = name.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 4) return false;
+  return !words.some((w) => NON_PERSON_COUPLE_TOPICS.has(w));
+}
+
+  // Case 3B: Single rashi mentioned in text AND user has profile rashi AND query is explicitly asking for partner/matching
+  const hasExplicitMatchingContext = /\b(kundli\s*match|kundali\s*match|gun\s*milan|ashtakoot|compatib|matching\s+with|match\s+with|bride|groom|partner|spouse)\b/i.test(text);
+  if (foundRashis.length === 1 && defaultUser?.rashi && hasExplicitMatchingContext) {
     const r1 = defaultUser.rashi;
     const r2 = foundRashis[0].rashi!;
 
@@ -3143,11 +3196,11 @@ export function extractCoupleDetails(
 
   // Case 4: Text explicitly asks for matching with a named person (e.g. "Kundli matching with Karthik Reddy", "marry Srikanth Naidu")
   const matchAsk = text.match(
-    /(?:kundli\s+matching|kundli\s+match|gun\s*milan|compatibility|horoscope|marry|marriage)?\s*(?:matching\s+with|matching\s+for|match\s+with|match\s+for|with|for|marry)\s+([a-zA-Z\s]{2,30})/i
+    /(?:kundli\s+matching\s+with|kundali\s+matching\s+with|kundli\s+match\s+with|gun\s*milan\s+(?:with|for)|compatibility\s+with|marriage\s+(?:matching\s+)?with|marrying\s+(?:with\s+)?|marry\s+to\s+|will\s+i\s+marry\s+|marry\s+)([a-zA-Z\s]{2,30})/i
   );
   if (matchAsk && defaultUser) {
     const p2Name = cleanPartnerName(matchAsk[1]);
-    if (p2Name.length > 1 && p2Name !== 'Partner') {
+    if (isValidPartnerPersonName(p2Name)) {
       return {
         isCoupleMatch: true,
         partner1: { name: defaultUser.name, rashi: defaultUser.rashi || undefined, dob: defaultUser.dob },
@@ -3156,14 +3209,13 @@ export function extractCoupleDetails(
     }
   }
 
-  // Case 5: Devotee provides a single prospective partner full name (e.g. "Karthik Reddy", "Srikanth Naidu", "His name is Rahul Sharma")
+  // Case 5: Devotee explicitly gives a prospective partner's full name ("His name is Rahul Sharma", "Partner name: Karthik Reddy")
   const singleNameMatch = text.match(
-    /^(?:his\s+name\s+is|her\s+name\s+is|name\s*:?|he\s+is|she\s+is|partner\s*:?)?\s*([a-zA-Z]{2,20}(?:\s+[a-zA-Z]{2,20}){0,3})\s*[.!?]?$/i
+    /^(?:his\s+name\s+is|her\s+name\s+is|partner(?:'s)?\s+name\s*(?:is|:)|(?:bride|groom)\s+name\s*(?:is|:))\s*([a-zA-Z]{2,20}(?:\s+[a-zA-Z]{2,20}){0,3})\s*[.!?]?$/i
   );
   if (singleNameMatch && defaultUser) {
     const candidateName = cleanPartnerName(singleNameMatch[1]);
-    const commonNonNames = ['Tell Me', 'Thank You', 'Hari Om', 'Namaste', 'Good Morning', 'Good Evening', 'Help Me', 'Hello', 'Hi'];
-    if (!commonNonNames.includes(candidateName) && candidateName !== 'Partner') {
+    if (isValidPartnerPersonName(candidateName)) {
       return {
         isCoupleMatch: true,
         partner1: { name: defaultUser.name, rashi: defaultUser.rashi || undefined, dob: defaultUser.dob },

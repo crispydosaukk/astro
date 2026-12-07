@@ -172,7 +172,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Load saved Firestore user profile & longitudinal memory when userId exists (matches Web behavior)
+    // 2. Load saved Firestore user profile (longitudinal memory filtered cleanly after active birthInfo resolves)
     let userData: any = null;
     let userRef: any = null;
     let userMemoryContext = '';
@@ -184,37 +184,56 @@ export async function POST(req: NextRequest) {
         if (snap.exists) {
           userData = snap.data();
         }
-        const memorySnap = await userRef
-          .collection('ai_astrology_memory')
-          .orderBy('createdAt', 'desc')
-          .limit(3)
-          .get();
-        if (!memorySnap.empty) {
-          const lines = memorySnap.docs
-            .map((d: any) => {
-              const s = d.data();
-              return `- [${s.date || 'Previous Session'}]: Devotee asked about "${s.topic || s.inquiry}". Prediction given: "${s.prediction || 'Guided'}". Active Remedy: ${s.prescribedHomam || 'Vedic Upaya'}.`;
-            })
-            .join('\n');
-          userMemoryContext = `\n\nLONGITUDINAL DEVOTEE MEMORY (PAST SESSIONS):\n${lines}\n*DIRECTIVE: Acknowledge their continuing spiritual journey when relevant. Do not ask for birth details again if they are already recorded.*`;
-        }
       } catch (err) {
         console.warn('App ai-chat user/memory lookup notice:', err);
       }
     }
 
     // 3. Resolve REAL birth details (userInfo -> Firestore user doc -> extracted from chat messages; NEVER inject dummy 1995-10-15)
-    const rawName = userInfo?.name || userData?.name || '';
+    const sanitizeField = (val: any): string => {
+      const s = typeof val === 'string' ? val.trim() : '';
+      return !s || /not\s+specified|sign\s+in/i.test(s) ? '' : s;
+    };
+    const rawName = sanitizeField(userInfo?.name) || sanitizeField(userData?.name) || '';
     const cleanName = !rawName || /admin|super/i.test(rawName) ? 'Devotee' : rawName;
     const birthInfo = {
       name: cleanName,
-      gender: userInfo?.gender || userData?.gender || 'Devotee',
-      dob: userInfo?.dob || userData?.dob,
-      tob: userInfo?.tob || userInfo?.time || userData?.tob || '12:00 PM',
-      pob: userInfo?.pob || userInfo?.place || userData?.pob || 'New Delhi, India',
-      lat: userInfo?.lat || userData?.lat || '',
-      lon: userInfo?.lon || userData?.lon || '',
+      gender: sanitizeField(userInfo?.gender) || sanitizeField(userData?.gender) || 'Devotee',
+      dob: sanitizeField(userInfo?.dob) || sanitizeField(userData?.dob) || undefined,
+      tob: sanitizeField(userInfo?.tob) || sanitizeField(userInfo?.time) || sanitizeField(userData?.tob) || '12:00 PM',
+      pob: sanitizeField(userInfo?.pob) || sanitizeField(userInfo?.place) || sanitizeField(userData?.pob) || 'New Delhi, India',
+      lat: sanitizeField(userInfo?.lat) || sanitizeField(userData?.lat) || '',
+      lon: sanitizeField(userInfo?.lon) || sanitizeField(userData?.lon) || '',
     };
+    const activeProfileKey = `${cleanName.toLowerCase()}|${birthInfo.dob || ''}`;
+
+    // Re-scope longitudinal memory to the active profile so updated/switched DOBs never inherit old profile predictions
+    if (userId && userId !== 'guest' && userId !== 'guest-user' && userRef) {
+      try {
+        const memorySnap = await userRef
+          .collection('ai_astrology_memory')
+          .orderBy('createdAt', 'desc')
+          .limit(8)
+          .get();
+        if (!memorySnap.empty) {
+          const matchingDocs = memorySnap.docs
+            .map((d: any) => d.data())
+            .filter((s: any) => !s.profileKey || s.profileKey === activeProfileKey)
+            .slice(0, 3);
+          if (matchingDocs.length > 0) {
+            const lines = matchingDocs
+              .map(
+                (s: any) =>
+                  `- [${s.date || 'Previous Session'}]: Devotee asked about "${s.topic || s.inquiry}". Prediction given: "${s.prediction || 'Guided'}". Active Remedy: ${s.prescribedHomam || 'Vedic Upaya'}.`
+              )
+              .join('\n');
+            userMemoryContext = `\n\nLONGITUDINAL DEVOTEE MEMORY (PAST SESSIONS FOR ${cleanName}):\n${lines}\n*DIRECTIVE: Acknowledge their continuing spiritual journey when relevant. Do not ask for birth details again if they are already recorded.*`;
+          } else {
+            userMemoryContext = '';
+          }
+        }
+      } catch {}
+    }
 
     if (Array.isArray(messages) && messages.length > 0) {
       const allUserTexts = messages
@@ -267,6 +286,7 @@ export async function POST(req: NextRequest) {
         });
         await userRef.collection('ai_astrology_memory').add({
           date: sessionDate,
+          profileKey: activeProfileKey,
           topic: result.evidence?.domainTitle || result.latestUserMessage.slice(0, 60),
           inquiry: result.latestUserMessage.slice(0, 150),
           conclusion: result.parsed?.conclusion || result.replyContent.slice(0, 200),
