@@ -35,8 +35,11 @@ export default function EarningsPage() {
       let total = 0;
       const docs = snapshot.docs.map((doc) => {
         const data = doc.data();
-        total += data.price || 0;
-        return { id: doc.id, ...data };
+        const earned =
+          Number(data.totalBilledAmount || data.totalAmount || data.amount) ||
+          Number(data.price || 25) * Number(data.durationMinutes || data.duration || 5);
+        total += earned;
+        return { id: doc.id, ...data, computedTotal: earned };
       });
 
       // Sort by createdAt descending
@@ -174,7 +177,7 @@ export default function EarningsPage() {
                         {formatDate(txn.createdAt)}
                       </td>
                       <td className={`px-6 py-4 text-right font-bold tabular-nums text-green-400`}>
-                        +{formatPrice(txn.price)}
+                        +{formatPrice(txn.computedTotal || txn.price)}
                       </td>
                     </tr>
                   ))

@@ -395,7 +395,10 @@ export default function AstrologerDetailPage({ params }: { params: Promise<{ id:
         time: new Date().toLocaleTimeString('en-US', { hour12: false }).slice(0, 5),
         duration,
         price: astrologer.pricePerMin,
+        ratePerMin: astrologer.pricePerMin,
         totalAmount: totalCost,
+        totalBilledAmount: totalCost,
+        billed: true,
         createdAt: serverTimestamp(),
       });
 

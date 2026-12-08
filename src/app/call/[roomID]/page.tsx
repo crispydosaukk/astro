@@ -30,6 +30,7 @@ import {
 } from 'firebase/firestore';
 import { getSettings } from '@/lib/settings';
 import { toast } from 'sonner';
+import WebRtcFallbackRoom from './WebRtcFallbackRoom';
 
 export default function CallPage() {
   const { roomID } = useParams();
@@ -47,9 +48,13 @@ export default function CallPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const zpRef = useRef<any>(null);
   const [initFailed, setInitFailed] = useState(false);
+  const [useWebRtcFallback, setUseWebRtcFallback] = useState(false);
+  const [rtcAudioOnly, setRtcAudioOnly] = useState(paramType === 'call' || paramType === 'audio');
+  const [rtcUserName, setRtcUserName] = useState(paramName || 'User');
   const [durationLimit, setDurationLimit] = useState<number | null>(null);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
   const [isJoined, setIsJoined] = useState(false);
+  const isJoinedRef = useRef(false);
   const [activeConsultationId, setActiveConsultationId] = useState<string | null>(null);
   const [isCustomerRole, setIsCustomerRole] = useState(false);
 
@@ -95,8 +100,11 @@ export default function CallPage() {
   useEffect(() => {
     let zp: any = null;
     let isCancelled = false;
+    let switchedToFallback = false;
+    let loginWatchInterval: any = null;
+    const origConsoleError = console.error;
 
-    const destroyCallMedia = () => {
+    const destroyZegoOnly = () => {
       try {
         if (zpRef.current) {
           zpRef.current.destroy();
@@ -109,6 +117,14 @@ export default function CallPage() {
           zp = null;
         }
       } catch {}
+    };
+
+    const destroyCallMedia = () => {
+      if (loginWatchInterval) {
+        clearInterval(loginWatchInterval);
+        loginWatchInterval = null;
+      }
+      destroyZegoOnly();
       try {
         document.querySelectorAll('audio, video').forEach((el: any) => {
           el.pause?.();
@@ -130,6 +146,31 @@ export default function CallPage() {
       // In mobile WebView embed mode (?embed=1), caller/astrologer identity comes via params without Firebase web login
       if ((!user && !isEmbedMode) || !containerRef.current || !roomID || isCancelled) return;
 
+      let fetchedDuration = paramDuration > 0 ? paramDuration : 5; // default 5 mins
+      let consultationId: string | null = null;
+      let isCustomer = paramRole === 'customer';
+      let isAudioCall = paramType === 'call' || paramType === 'audio';
+      let cId: string | null = null;
+
+      const triggerWebRtcFallback = (reason: string) => {
+        if (isCancelled || switchedToFallback) return;
+        switchedToFallback = true;
+        if (loginWatchInterval) {
+          clearInterval(loginWatchInterval);
+          loginWatchInterval = null;
+        }
+        origConsoleError.call(console, '[Call] Switching to direct WebRTC fallback:', reason);
+        destroyZegoOnly();
+        if (containerRef.current) {
+          containerRef.current.innerHTML = '';
+        }
+        setRtcAudioOnly(isAudioCall);
+        setUseWebRtcFallback(true);
+        isJoinedRef.current = true;
+        setIsJoined(true);
+        setTimeLeft((prev) => (prev !== null ? prev : fetchedDuration * 60));
+      };
+
       try {
         // Dynamically import Zego to avoid SSR issues
         const { ZegoUIKitPrebuilt } = await import('@zegocloud/zego-uikit-prebuilt');
@@ -140,12 +181,6 @@ export default function CallPage() {
         const querySnapshot = await getDocs(q);
         if (isCancelled) return;
 
-        let fetchedDuration = paramDuration > 0 ? paramDuration : 5; // default 5 mins
-        let consultationId: string | null = null;
-        let isCustomer = paramRole === 'customer';
-        let isAudioCall = paramType === 'call' || paramType === 'audio';
-        let cId: string | null = null;
-
         if (!querySnapshot.empty) {
           const docData = querySnapshot.docs[0].data();
           consultationId = querySnapshot.docs[0].id;
@@ -153,7 +188,7 @@ export default function CallPage() {
             isCustomer = user.uid === docData.customerId;
           }
           cId = docData.customerId || null;
-          if (docData.duration) fetchedDuration = docData.duration;
+          if (docData.duration) fetchedDuration = Number(docData.duration) || fetchedDuration;
           if (docData.type === 'call' || docData.type === 'audio' || docData.type === 'voice') {
             isAudioCall = true;
           } else if (docData.type === 'video') {
@@ -183,13 +218,14 @@ export default function CallPage() {
         setActiveConsultationId(consultationId);
         setIsCustomerRole(isCustomer);
         setTargetCustomerId(cId);
+        setRtcAudioOnly(isAudioCall);
 
-        // Fetch dynamic platform settings for ZegoCloud credentials if env vars are missing
+        // Fetch dynamic platform settings FIRST so Admin Panel updates work without rebuilding
         const dbSettings = await getSettings();
         if (isCancelled || !containerRef.current) return;
-        const rawAppId = process.env.NEXT_PUBLIC_ZEGOCLOUD_APP_ID || dbSettings?.zegoAppId;
+        const rawAppId = dbSettings?.zegoAppId || process.env.NEXT_PUBLIC_ZEGOCLOUD_APP_ID;
         const serverSecret =
-          process.env.NEXT_PUBLIC_ZEGOCLOUD_SERVER_SECRET || dbSettings?.zegoServerSecret;
+          dbSettings?.zegoServerSecret || process.env.NEXT_PUBLIC_ZEGOCLOUD_SERVER_SECRET;
 
         if (
           !rawAppId ||
@@ -197,18 +233,37 @@ export default function CallPage() {
           rawAppId === '123456789' ||
           serverSecret === 'PLACEHOLDER_SECRET'
         ) {
-          console.error('ZegoCloud credentials missing or invalid placeholder.');
-          setInitFailed(true);
+          triggerWebRtcFallback('Missing ZegoCloud credentials');
           return;
         }
 
-        const appID = parseInt(rawAppId.toString());
+        const appID = parseInt(rawAppId.toString(), 10);
 
         const baseUid = user?.uid || paramUid || `app_${paramRole || 'user'}`;
         // Add a random string to userID so reconnection never triggers duplicate login kick
         const uniqueUserID = `${baseUid}_${Math.floor(Math.random() * 10000)}`;
 
         const userName = paramName || userData?.name || user?.displayName || user?.email || 'User';
+        setRtcUserName(userName);
+
+        // Intercept Zego invalid-appid / loginRoom error before blocking modal ruins the session
+        console.error = (...args: any[]) => {
+          origConsoleError.apply(console, args);
+          const msg = args
+            .map((a) => (typeof a === 'string' ? a : (() => { try { return JSON.stringify(a); } catch { return ''; } })()))
+            .join(' ');
+          if (!isJoinedRef.current && /1001004|20012|appid invalid|invalid appid|login error/i.test(msg)) {
+            setTimeout(() => triggerWebRtcFallback('Zego error: ' + msg.slice(0, 120)), 0);
+          }
+        };
+
+        loginWatchInterval = setInterval(() => {
+          if (isCancelled || switchedToFallback || isJoinedRef.current) return;
+          const bodyText = document.body?.innerText || '';
+          if (/1001004|Login room Failed|invalid appid/i.test(bodyText)) {
+            triggerWebRtcFallback('Zego UIKit login room failed dialog detected');
+          }
+        }, 350);
 
         // Generate Kit Token
         const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
@@ -220,7 +275,7 @@ export default function CallPage() {
         );
 
         // Create instance object from kit token
-        if (isCancelled || !containerRef.current) return;
+        if (isCancelled || !containerRef.current || switchedToFallback) return;
         zp = ZegoUIKitPrebuilt.create(kitToken);
         zpRef.current = zp;
 
@@ -241,6 +296,12 @@ export default function CallPage() {
           showMyCameraToggleButton: !isAudioCall,
           showPreJoinView: !isEmbedMode,
           onJoinRoom: async () => {
+            if (switchedToFallback) return;
+            isJoinedRef.current = true;
+            if (loginWatchInterval) {
+              clearInterval(loginWatchInterval);
+              loginWatchInterval = null;
+            }
             setIsJoined(true);
             if (fetchedDuration) {
               setTimeLeft(fetchedDuration * 60);
@@ -259,6 +320,12 @@ export default function CallPage() {
             }
           },
           onLeaveRoom: async () => {
+            if (switchedToFallback) return;
+            // If Zego never actually joined (e.g. failed with 1001004), switch to WebRTC instead of killing the call
+            if (!isJoinedRef.current) {
+              triggerWebRtcFallback('Zego left before joining');
+              return;
+            }
             try {
               document.querySelectorAll('audio, video').forEach((el: any) => {
                 el.pause?.();
@@ -269,7 +336,6 @@ export default function CallPage() {
               });
             } catch {}
             try {
-              // Find the consultation record by roomID and mark it as completed
               const q = query(collection(db, 'consultations'), where('roomID', '==', roomID));
               const querySnapshot = await getDocs(q);
 
@@ -296,8 +362,7 @@ export default function CallPage() {
           },
         });
       } catch (error) {
-        console.error('ZegoCloud Initialization Error:', error);
-        setInitFailed(true);
+        triggerWebRtcFallback(String(error));
       }
     };
 
@@ -307,6 +372,8 @@ export default function CallPage() {
 
     return () => {
       isCancelled = true;
+      console.error = origConsoleError;
+      if (loginWatchInterval) clearInterval(loginWatchInterval);
       if (typeof window !== 'undefined') {
         window.removeEventListener('pagehide', destroyCallMedia);
         window.removeEventListener('beforeunload', destroyCallMedia);
@@ -367,7 +434,7 @@ export default function CallPage() {
     }
   };
 
-  // Timer and billing logic
+  // Countdown timer
   useEffect(() => {
     if (!isJoined || timeLeft === null) return;
 
@@ -376,53 +443,55 @@ export default function CallPage() {
         const docRef = doc(db, 'consultations', activeConsultationId);
         updateDoc(docRef, { status: 'completed' }).catch(console.error);
       }
+      if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
+        (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+        return;
+      }
       toast.info('Time limit completed. Your call session has ended.');
       const isAstrologer =
-        window.location.href.includes('astrologer') || userData?.role === 'astrologer';
+        paramRole === 'astrologer' ||
+        window.location.href.includes('astrologer') ||
+        userData?.role === 'astrologer';
       router.push(isAstrologer ? '/astrologer-dashboard' : '/');
       return;
     }
 
     const timer = setInterval(() => {
-      setTimeLeft((prev) => (prev !== null ? prev - 1 : null));
+      setTimeLeft((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
     }, 1000);
 
-    // Track total seconds in call to trigger billing every 60s
-    let secondsElapsed = 0;
+    return () => clearInterval(timer);
+  }, [timeLeft, isJoined, router, activeConsultationId, userData, isEmbedMode, paramRole]);
+
+  // Separate 60-second billing interval (for Web calls; mobile handles billing natively when nativeBilling=1)
+  useEffect(() => {
+    if (!isJoined || !isCustomerRole || useNativeBilling || !activeConsultationId) return;
+
     const billingTimer = setInterval(async () => {
-      secondsElapsed += 1;
+      try {
+        const res = await fetch('/api/deduct-minute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ consultationId: activeConsultationId }),
+        });
 
-      // We only deduct via web timer if it's the web customer (mobile handles per-minute billing natively when nativeBilling=1)
-      if (isCustomerRole && !useNativeBilling && activeConsultationId && secondsElapsed % 60 === 0) {
-        try {
-          const res = await fetch('/api/deduct-minute', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ consultationId: activeConsultationId }),
-          });
-
-          if (res.status === 402) {
-            // Insufficient balance, mark call as completed and force disconnect
-            if (activeConsultationId) {
-              const docRef = doc(db, 'consultations', activeConsultationId);
-              await updateDoc(docRef, { status: 'completed' }).catch(console.error);
-            }
-            toast.error('Your wallet balance is exhausted. The call has ended.');
-            const isAstrologer =
-              window.location.href.includes('astrologer') || userData?.role === 'astrologer';
-            router.push(isAstrologer ? '/astrologer-dashboard' : '/');
-          }
-        } catch (e) {
-          console.error('Failed to deduct minute', e);
+        if (res.status === 402) {
+          const docRef = doc(db, 'consultations', activeConsultationId);
+          await updateDoc(docRef, { status: 'completed' }).catch(console.error);
+          toast.error('Your wallet balance is exhausted. The call has ended.');
+          const isAstrologer =
+            paramRole === 'astrologer' ||
+            window.location.href.includes('astrologer') ||
+            userData?.role === 'astrologer';
+          router.push(isAstrologer ? '/astrologer-dashboard' : '/');
         }
+      } catch (e) {
+        console.error('Failed to deduct minute', e);
       }
-    }, 1000);
+    }, 60000);
 
-    return () => {
-      clearInterval(timer);
-      clearInterval(billingTimer);
-    };
-  }, [timeLeft, isJoined, router, isCustomerRole, activeConsultationId, userData]);
+    return () => clearInterval(billingTimer);
+  }, [isJoined, isCustomerRole, useNativeBilling, activeConsultationId, router, userData, paramRole]);
 
   if (!isEmbedMode && loading) {
     return (
@@ -528,12 +597,36 @@ export default function CallPage() {
         </div>
       )}
 
-      {/* Main Zego Video / Audio Container */}
-      <div
-        ref={containerRef}
-        className="w-full h-full flex-1"
-        style={{ width: '100vw', height: '100vh' }}
-      />
+      {/* Main Zego Video / Audio Container or Built-in WebRTC Fallback */}
+      {useWebRtcFallback ? (
+        <div className="w-full h-full flex-1" style={{ width: '100vw', height: '100vh' }}>
+          <WebRtcFallbackRoom
+            roomID={String(roomID)}
+            role={isAstrologerUser ? 'astrologer' : 'customer'}
+            userName={rtcUserName}
+            isAudioCall={rtcAudioOnly}
+            onEndCall={async () => {
+              if (activeConsultationId) {
+                try {
+                  const docRef = doc(db, 'consultations', activeConsultationId);
+                  await updateDoc(docRef, { status: 'completed' });
+                } catch {}
+              }
+              if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
+                (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+                return;
+              }
+              router.push(isAstrologerUser ? '/astrologer-dashboard' : '/');
+            }}
+          />
+        </div>
+      ) : (
+        <div
+          ref={containerRef}
+          className="w-full h-full flex-1"
+          style={{ width: '100vw', height: '100vh' }}
+        />
+      )}
 
       {/* Slide-Over Side Drawer for Customer Profile & Reports (Astrologer Only) */}
       <AnimatePresence>

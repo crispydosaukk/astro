@@ -19,7 +19,8 @@ export async function POST(request: NextRequest) {
     const roomID = String(body?.roomID || '').trim();
     const callType = String(body?.type || 'call').toLowerCase() === 'video' ? 'Video' : 'Audio';
     const price = Number(body?.price || 0);
-    const duration = Number(body?.duration || 10);
+    const duration = Math.max(1, Number(body?.duration || 5));
+    const totalAmount = Number(body?.totalAmount) || (price > 0 ? Math.round(price * duration) : 0);
 
     if (!astrologerId) {
       return NextResponse.json(
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
     const notif = await sendDynamicNotification({
       title: `📞 Incoming ${callType} Consultation`,
       subtitle: `${customerName} is calling now`,
-      body: `${customerName} requested a ${callType.toLowerCase()} consultation (${duration} mins${price > 0 ? ` • ₹${price}/min` : ''}). Tap to accept and join the live call room.`,
+      body: `${customerName} requested a ${callType.toLowerCase()} consultation (${duration} mins${totalAmount > 0 ? ` • ₹${totalAmount} @ ₹${price}/min` : ''}). Tap to accept and join the live call room.`,
       ctaText: 'Accept Call',
       category: 'consultation',
       audience: 'specific',

@@ -181,12 +181,18 @@ export default function ConsultationsPage() {
                         </div>
                         <div className="flex justify-between text-sm">
                           <span className="text-muted-foreground">Duration:</span>
-                          <span className="font-semibold">{req.duration} mins</span>
+                          <span className="font-semibold">{req.duration || 5} mins</span>
                         </div>
                         <div className="flex justify-between text-sm">
                           <span className="text-muted-foreground">Earnings:</span>
                           <span className="font-semibold text-green-400">
-                            {formatPrice(req.price)}
+                            {formatPrice(
+                              Number(req.totalBilledAmount || req.totalAmount || req.amount) ||
+                                Number(req.price || 25) * Number(req.duration || 5)
+                            )}{' '}
+                            <span className="text-xs text-muted-foreground">
+                              ({formatPrice(req.price || 25)}/min)
+                            </span>
                           </span>
                         </div>
                       </div>

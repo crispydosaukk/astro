@@ -118,6 +118,7 @@ export default function TalkToAstrologerPage() {
   const [selectedAstrologer, setSelectedAstrologer] = useState<any>(null);
   const [bookingStep, setBookingStep] = useState<1 | 2>(1);
   const [consultationType, setConsultationType] = useState<'video' | 'call'>('video');
+  const [selectedDuration, setSelectedDuration] = useState<number>(5);
   const [isBooking, setIsBooking] = useState(false);
   const [isWaiting, setIsWaiting] = useState(false);
   const { currencyCode, currencySymbol, formatPrice, convertPrice } = useCurrency();
@@ -577,17 +578,19 @@ export default function TalkToAstrologerPage() {
       return;
     }
 
-    const pricePerMin = selectedAstrologer?.pricePerMin || 1;
+    const pricePerMin = selectedAstrologer?.pricePerMin || 25;
     const currentBalance = userData.walletBalance || 0;
-    const minRequired = pricePerMin * 5;
+    const minRequired = pricePerMin * Math.max(5, selectedDuration);
 
     if (currentBalance < minRequired) {
-      toast.error(`Minimum wallet balance of ${formatPrice(minRequired)} (5 mins) required.`);
+      toast.error(`Minimum wallet balance of ${formatPrice(minRequired)} (${Math.max(5, selectedDuration)} mins) required.`);
       router.push(`/wallet?redirect=${encodeURIComponent('/talk-to-astrologer')}`);
       return;
     }
 
-    const maxDuration = Math.floor(currentBalance / pricePerMin);
+    const affordableDuration = Math.floor(currentBalance / pricePerMin);
+    const bookedDuration = Math.max(5, Math.min(selectedDuration, affordableDuration));
+    const estimatedTotal = Math.round(pricePerMin * bookedDuration);
 
     setIsBooking(true);
 
@@ -604,8 +607,10 @@ export default function TalkToAstrologerPage() {
         type: consultationType,
         date: new Date().toISOString().split('T')[0],
         time: new Date().toLocaleTimeString('en-US', { hour12: false }).slice(0, 5), // HH:MM
-        duration: maxDuration,
+        duration: bookedDuration,
         price: pricePerMin, // Saving the per-minute price for dynamic billing
+        ratePerMin: pricePerMin,
+        totalAmount: estimatedTotal,
         status: 'pending',
         createdAt: serverTimestamp(),
       });
@@ -622,7 +627,8 @@ export default function TalkToAstrologerPage() {
           roomID,
           type: consultationType,
           price: pricePerMin,
-          duration: maxDuration,
+          duration: bookedDuration,
+          totalAmount: estimatedTotal,
         }),
       }).catch(() => {});
 
@@ -1277,6 +1283,30 @@ export default function TalkToAstrologerPage() {
                             ))}
                           </div>
                         </div>
+                        <div>
+                          <h3 className="font-semibold text-foreground mb-3">
+                            Select Duration
+                          </h3>
+                          <div className="grid grid-cols-4 gap-2">
+                            {[5, 15, 30, 60].map((mins) => (
+                              <button
+                                key={mins}
+                                type="button"
+                                onClick={() => setSelectedDuration(mins)}
+                                className={`p-3 rounded-xl border-2 transition-all flex flex-col items-center ${
+                                  selectedDuration === mins
+                                    ? 'border-[#C9952B] bg-[#C9952B]/10'
+                                    : 'border-border hover:border-[#C9952B]/50'
+                                }`}
+                              >
+                                <span className="font-bold text-sm text-foreground">{mins} min</span>
+                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                  {formatPrice((selectedAstrologer.pricePerMin || 25) * mins)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                         <div className="p-4 rounded-xl bg-muted/50 border border-border">
                           <p className="text-xs text-muted-foreground mb-1">
                             About {selectedAstrologer.name}
@@ -1307,8 +1337,8 @@ export default function TalkToAstrologerPage() {
                                   : 'Phone Consultation',
                             },
                             {
-                              label: 'Max Duration',
-                              value: `${Math.floor((userData?.walletBalance || 0) / (selectedAstrologer?.pricePerMin || 1))} mins (based on balance)`,
+                              label: 'Selected Duration',
+                              value: `${selectedDuration} mins`,
                             },
                             {
                               label: 'Rate',
@@ -1324,10 +1354,10 @@ export default function TalkToAstrologerPage() {
                           ))}
                           <div className="border-t border-border pt-3 flex justify-between">
                             <span className="font-semibold text-foreground">
-                              Min Balance Required
+                              Estimated Total ({selectedDuration} mins)
                             </span>
                             <span className="text-xl font-bold text-[#C9952B] tabular-nums">
-                              {formatPrice(selectedAstrologer.pricePerMin * 5)}
+                              {formatPrice(selectedAstrologer.pricePerMin * selectedDuration)}
                             </span>
                           </div>
                         </div>
@@ -1355,14 +1385,14 @@ export default function TalkToAstrologerPage() {
                               <div>
                                 <p className="font-medium text-foreground">My Wallet</p>
                                 <p
-                                  className={`text-sm ${(userData?.walletBalance || 0) >= selectedAstrologer.pricePerMin * 5 ? 'text-green-500' : 'text-red-500'}`}
+                                  className={`text-sm ${(userData?.walletBalance || 0) >= selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) ? 'text-green-500' : 'text-red-500'}`}
                                 >
                                   Available: {formatPrice(userData?.walletBalance || 0)}
                                 </p>
                               </div>
                             </div>
                             {(userData?.walletBalance || 0) <
-                              selectedAstrologer.pricePerMin * 5 && (
+                              selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) && (
                               <button
                                 onClick={() =>
                                   router.push(
@@ -1375,9 +1405,9 @@ export default function TalkToAstrologerPage() {
                               </button>
                             )}
                           </div>
-                          {(userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * 5 && (
+                          {(userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) && (
                             <p className="text-xs text-red-500 mt-2 text-center">
-                              Minimum 5 mins required. Please recharge your wallet to continue.
+                              Minimum {formatPrice(selectedAstrologer.pricePerMin * Math.max(5, selectedDuration))} ({selectedDuration} mins) required. Please recharge your wallet to continue.
                             </p>
                           )}
                         </div>
@@ -1389,7 +1419,7 @@ export default function TalkToAstrologerPage() {
                           >
                             Back
                           </button>
-                          {(userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * 5 ? (
+                          {(userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) ? (
                             <button
                               onClick={() =>
                                 router.push(

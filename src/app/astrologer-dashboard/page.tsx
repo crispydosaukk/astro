@@ -175,7 +175,13 @@ function AstrologerDashboardContent() {
         });
         setTodayCount(todayList.length);
         setTodayEarnings(
-          todayList.reduce((sum, c) => sum + (Number(c.price) || 0), 0)
+          todayList.reduce(
+            (sum, c) =>
+              sum +
+              (Number(c.totalBilledAmount || c.totalAmount || c.amount) ||
+                Number(c.price || 25) * Number(c.durationMinutes || c.duration || 5)),
+            0
+          )
         );
 
         // Load real reviews
