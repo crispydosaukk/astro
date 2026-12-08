@@ -91,19 +91,25 @@ export async function POST(req: Request) {
           moonRashi: chart.moonSign,
           dasha: `${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}`,
           name: birthDetails.name || 'Devotee',
+          chart,
         });
 
         astroContext = {
           lagna: chart.ascendant,
           moonRashi: chart.moonSign,
           nakshatra: chart.nakshatra,
+          nakshatraLord: chart.nakshatraLord,
           sunSign: chart.sunSign,
           currentDasha: `${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}`,
+          d1Houses: chart.d1Houses,
+          sadeSati: chart.sadeSati,
           chartSummary: formatChartSummaryForAI(chart),
           planetaryPlacements: Array.isArray(chart.planetaryDegrees)
             ? chart.planetaryDegrees.map((p: any) => `${p.planet}: ${p.rashi} in ${p.house}`).join(', ')
             : '',
           ishtaDevata: chart.ishtaDevata,
+          canonicalGemstone: chart.canonicalGemstone,
+          canonicalRudraksha: (chart as any).canonicalRudraksha,
           canonicalRemedies: resolvedRemedies,
           summaryNotes: `Authentic Vedic Janam Kundli synthesized for ${birthDetails.name || 'Devotee'} (Born: ${birthDetails.dob} at ${birthDetails.time || '12:00 PM'}, ${birthDetails.place || 'India'}).
 • Ascendant (Lagna): ${chart.ascendant}

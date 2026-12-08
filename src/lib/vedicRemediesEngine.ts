@@ -394,6 +394,196 @@ export interface RemedyResolutionInput {
   moonRashi?: string;
   dasha?: string;
   name?: string;
+  chart?: any;
+  sadeSatiActive?: boolean;
+  nakshatraLord?: string;
+  tenthLord?: string;
+}
+
+function normalizeRemedyPlanet(raw?: string): string {
+  const s = String(raw || '').split(/[\s\-—]+/)[0].trim().toLowerCase();
+  if (!s) return '';
+  if (s.startsWith('sun') || s.startsWith('sur')) return 'Sun';
+  if (s.startsWith('moo') || s.startsWith('cha')) return 'Moon';
+  if (s.startsWith('mar') || s.startsWith('man') || s.startsWith('kuj')) return 'Mars';
+  if (s.startsWith('mer') || s.startsWith('bud')) return 'Mercury';
+  if (s.startsWith('jup') || s.startsWith('gur') || s.startsWith('bri')) return 'Jupiter';
+  if (s.startsWith('ven') || s.startsWith('shu')) return 'Venus';
+  if (s.startsWith('sat') || s.startsWith('sha')) return 'Saturn';
+  if (s.startsWith('rah')) return 'Rahu';
+  if (s.startsWith('ket')) return 'Ketu';
+  return '';
+}
+
+function resolveChartDrivenCareerRemedy(
+  planet: string,
+  sadeSatiActive: boolean,
+  chartSummaryTag: string
+): ResolvedVedicRemedy | null {
+  const effectivePlanet = sadeSatiActive && !planet ? 'Saturn' : planet;
+  if (!effectivePlanet) return null;
+
+  if (effectivePlanet === 'Saturn') {
+    return {
+      primaryHomam: ASTROPARIHAR_HOMAMS.navagraha,
+      secondaryHomam: ASTROPARIHAR_HOMAMS.ganapathi,
+      primaryMantra: ASTROPARIHAR_MANTRAS.saturn,
+      secondaryMantra: ASTROPARIHAR_MANTRAS.sun,
+      gemstone: {
+        name: 'Natural Blue Sapphire (Neelam — after 3-day trial) or Amethyst (Jamunia)',
+        caratWeight: '3.5 to 5.0 Carats (Ratti)',
+        metal: 'Panchadhatu or Pure Silver',
+        finger: 'Middle finger (Madhyama) of right hand',
+        auspiciousDay: 'Saturday evening after sunset',
+        mantra: 'Om Praam Preem Praum Sah Shanaischaraya Namah (108 times)',
+      },
+      yantra: {
+        name: 'Navagraha Yantra (नवग्रह यन्त्र) & Shani Karya-Siddhi Yantra',
+        deity: 'Lord Shani Dev & Navagrahas',
+        planet: `Saturn (Shani)${chartSummaryTag}`,
+        material: 'Consecrated Ashtadhatu / Iron-Copper Plate',
+        placement: 'West or North-East altar wall',
+        consecrationMantra: 'ॐ प्रां प्रीं प्रौं सः शनैश्चराय नमः ॥',
+        benefits: 'Neutralizes Saturn/Sade Sati career stagnation, stabilizes leadership endurance, and unlocks long-awaited promotions.',
+      },
+      lalKitabDualParihar: {
+        practicalUpaay: 'Light a sesame oil lamp under a Peepal tree on Saturday evening and offer footwear or black lentils to needy workers.',
+        forbiddenActionVarjya: 'Never disrespect subordinate staff, artisans, or elderly laborers.',
+        rationale: 'Lal Kitab 1952 canon: Saturn pacification turns delayed career Karma into durable authority.',
+      },
+    };
+  }
+
+  if (effectivePlanet === 'Mars' || effectivePlanet === 'Rahu') {
+    return {
+      primaryHomam: ASTROPARIHAR_HOMAMS.sudarshana,
+      secondaryHomam: ASTROPARIHAR_HOMAMS.navagraha,
+      primaryMantra: effectivePlanet === 'Rahu' ? ASTROPARIHAR_MANTRAS.rahu : ASTROPARIHAR_MANTRAS.mars,
+      secondaryMantra: ASTROPARIHAR_MANTRAS.sudarshana_mantra,
+      gemstone: {
+        name: effectivePlanet === 'Rahu' ? 'Natural Hessonite (Gomed)' : 'Natural Red Coral (Moonga)',
+        caratWeight: '4.0 to 5.5 Carats (Ratti)',
+        metal: effectivePlanet === 'Rahu' ? 'Silver or Ashtadhatu' : 'Copper or 22k Gold',
+        finger: effectivePlanet === 'Rahu' ? 'Middle finger (Madhyama)' : 'Ring finger (Anamika)',
+        auspiciousDay: effectivePlanet === 'Rahu' ? 'Saturday evening' : 'Tuesday morning',
+        mantra: effectivePlanet === 'Rahu'
+          ? 'Om Bhraam Bhreem Bhraum Sah Rahave Namah (108 times)'
+          : 'Om Kraam Kreem Kraum Sah Bhaumaya Namah (108 times)',
+      },
+      yantra: {
+        name: 'Sudarshana Yantra (श्री सुदर्शन यन्त्र)',
+        deity: 'Lord Maha Sudarshana & Lord Narasimha',
+        planet: `${effectivePlanet}${chartSummaryTag}`,
+        material: 'Consecrated Copper Plate',
+        placement: 'East or North wall of office/study room',
+        consecrationMantra: 'ॐ नमो भगवते महासुदर्शनाय हुं फट् ॥',
+        benefits: 'Cuts through workplace politics, Rahu illusions, and fierce competition, granting decisive professional victory.',
+      },
+      lalKitabDualParihar: {
+        practicalUpaay: 'Keep a small solid silver square or ball in your work pocket and donate Masoor dal on Tuesdays (for Mars) or feed birds on Wednesdays (for Rahu).',
+        forbiddenActionVarjya: 'Never initiate heated confrontations at work or accept free electronic/black leather items.',
+        rationale: 'Lal Kitab 1952 canon: Neutralizes 10th/6th house Mars-Rahu workplace turbulence.',
+      },
+    };
+  }
+
+  if (effectivePlanet === 'Jupiter' || effectivePlanet === 'Venus') {
+    return {
+      primaryHomam: ASTROPARIHAR_HOMAMS.lakshmi_kubera,
+      secondaryHomam: ASTROPARIHAR_HOMAMS.navagraha,
+      primaryMantra: effectivePlanet === 'Jupiter' ? ASTROPARIHAR_MANTRAS.jupiter : ASTROPARIHAR_MANTRAS.venus,
+      secondaryMantra: ASTROPARIHAR_MANTRAS.mahalakshmi,
+      gemstone: {
+        name: effectivePlanet === 'Jupiter' ? 'Natural Yellow Sapphire (Pukhraj)' : 'Natural Diamond / White Sapphire',
+        caratWeight: effectivePlanet === 'Jupiter' ? '3.5 to 5.25 Carats' : '1.5 to 3.5 Carats',
+        metal: effectivePlanet === 'Jupiter' ? '22k Gold' : 'Platinum or Silver',
+        finger: effectivePlanet === 'Jupiter' ? 'Index finger (Tarjani)' : 'Middle or Ring finger',
+        auspiciousDay: effectivePlanet === 'Jupiter' ? 'Thursday morning' : 'Friday morning',
+        mantra: effectivePlanet === 'Jupiter'
+          ? 'Om Graam Greem Graum Sah Guruve Namah (108 times)'
+          : 'Om Draam Dreem Draum Sah Shukraya Namah (108 times)',
+      },
+      yantra: {
+        name: 'श्री यन्त्र (Shree Yantra) & कुबेर यन्त्र (Kubera Yantra)',
+        deity: 'Goddess Mahalakshmi & Lord Brihaspati',
+        planet: `${effectivePlanet}${chartSummaryTag}`,
+        material: 'Heavy Consecrated Copper / Brass Plate',
+        placement: 'North-East (Ishanya Kona) or Office Desk facing East',
+        consecrationMantra: 'ॐ श्रीं ह्रीं क्लीं महालक्ष्म्यै नमः ॥',
+        benefits: 'Activates executive promotions, advisory prestige, creative leadership, and sustained compensation growth.',
+      },
+      lalKitabDualParihar: {
+        practicalUpaay: 'Apply a saffron or turmeric tilak daily and donate Chana dal on Thursdays (Jupiter) or pure white sweets on Fridays (Venus).',
+        forbiddenActionVarjya: 'Never mock teachers/mentors or keep broken luxury items at your desk.',
+        rationale: 'Lal Kitab 1952 canon: Strengthens Guru-Shukra Dhana-Karma yoga in the horoscope.',
+      },
+    };
+  }
+
+  if (effectivePlanet === 'Sun') {
+    return {
+      primaryHomam: ASTROPARIHAR_HOMAMS.ayush,
+      secondaryHomam: ASTROPARIHAR_HOMAMS.navagraha,
+      primaryMantra: ASTROPARIHAR_MANTRAS.sun,
+      secondaryMantra: ASTROPARIHAR_MANTRAS.ganesha,
+      gemstone: {
+        name: 'Natural Ruby (Manikya)',
+        caratWeight: '3.25 to 5.0 Carats (Ratti)',
+        metal: '22k Gold or Copper',
+        finger: 'Ring finger (Anamika) of right hand',
+        auspiciousDay: 'Sunday sunrise during Shukla Paksha',
+        mantra: 'Om Hraam Hreem Hraum Sah Suryaya Namah (108 times)',
+      },
+      yantra: {
+        name: 'Surya Yantra (सूर्य यन्त्र)',
+        deity: 'Lord Surya Bhagavan',
+        planet: `Sun (Surya)${chartSummaryTag}`,
+        material: 'Consecrated Copper Plate',
+        placement: 'East wall of home or workspace',
+        consecrationMantra: 'ॐ ह्रां ह्रीं ह्रौं सः सूर्याय नमः ॥',
+        benefits: 'Fortifies executive stamina, government/leadership recognition, and vital energy in your career.',
+      },
+      lalKitabDualParihar: {
+        practicalUpaay: 'Offer Surya Arghya in a copper vessel at sunrise and eat a small piece of jaggery with water before important career tasks.',
+        forbiddenActionVarjya: 'Never disrespect your father or break commitments to superiors.',
+        rationale: 'Lal Kitab 1952 canon: Surya empowerment elevates authority in the 10th house.',
+      },
+    };
+  }
+
+  if (effectivePlanet === 'Moon') {
+    return {
+      primaryHomam: ASTROPARIHAR_HOMAMS.mrityunjaya,
+      secondaryHomam: ASTROPARIHAR_HOMAMS.ayush,
+      primaryMantra: ASTROPARIHAR_MANTRAS.moon,
+      secondaryMantra: ASTROPARIHAR_MANTRAS.mrityunjaya_mantra,
+      gemstone: {
+        name: 'Natural Pearl (Moti)',
+        caratWeight: '4.5 to 6.25 Carats (Ratti)',
+        metal: 'Pure Silver',
+        finger: 'Little finger (Kanishtha) of right hand',
+        auspiciousDay: 'Monday evening during Shukla Paksha',
+        mantra: 'Om Shraam Shreem Shraum Sah Chandraya Namah (108 times)',
+      },
+      yantra: {
+        name: 'Chandra Yantra (चन्द्र यन्त्र) & Maha Mrityunjaya Yantra',
+        deity: 'Lord Shiva & Chandra Deva',
+        planet: `Moon (Chandra)${chartSummaryTag}`,
+        material: 'Consecrated Silver / Copper Plate',
+        placement: 'North-West or North-East altar',
+        consecrationMantra: 'ॐ श्रां श्रीं श्रौं सः चन्द्राय नमः ॥',
+        benefits: 'Relieves career burnout, decision anxiety, and emotional fluctuations while restoring calm clarity.',
+      },
+      lalKitabDualParihar: {
+        practicalUpaay: 'Drink water from a silver tumbler and touch your mother’s feet before major career milestones.',
+        forbiddenActionVarjya: 'Never waste drinking water or install cracked mirrors in your study.',
+        rationale: 'Lal Kitab 1952 canon: Stabilizes Chandra so professional focus thrives calmly.',
+      },
+    };
+  }
+
+  // Mercury or Ketu -> Ganapathi Homam
+  return null;
 }
 
 export interface ResolvedVedicRemedy {
@@ -427,8 +617,106 @@ export interface ResolvedVedicRemedy {
 
 export function resolveVedicRemedies(input: RemedyResolutionInput = {}): ResolvedVedicRemedy {
   const text = `${input.concern || ''} ${input.domain || ''} ${input.planet || ''} ${input.dasha || ''}`.toLowerCase();
+  const explicitSadeSati = Boolean(input.sadeSatiActive || input.chart?.sadeSati?.active);
+  const tenthHouse = Array.isArray(input.chart?.d1Houses)
+    ? input.chart.d1Houses.find((h: any) => h.houseNumber === 10)
+    : null;
+  const chartTenthLord = input.tenthLord || tenthHouse?.lord || '';
+  const chartMahaLord = input.chart?.dasha?.currentMahadasha || input.dasha || '';
+  const chartPlanetSignal =
+    normalizeRemedyPlanet(input.planet) ||
+    normalizeRemedyPlanet(chartTenthLord) ||
+    normalizeRemedyPlanet(chartMahaLord) ||
+    normalizeRemedyPlanet(input.nakshatraLord || input.chart?.nakshatraLord);
+  const chartTag = input.lagna ? ` — ${input.lagna} Chart` : '';
 
-  // 1. Wealth, Debt, Business Stagnation, Money
+  // 0. If explicit homam name asked directly (e.g. from voice preset), honor that specific Homam first
+  if (text.includes('sudarshana') || text.includes('narasimha')) {
+    return {
+      primaryHomam: ASTROPARIHAR_HOMAMS.sudarshana,
+      secondaryHomam: ASTROPARIHAR_HOMAMS.navagraha,
+      primaryMantra: ASTROPARIHAR_MANTRAS.sudarshana_mantra,
+      secondaryMantra: ASTROPARIHAR_MANTRAS.rahu,
+      gemstone: {
+        name: 'Natural Hessonite (Gomed) or Red Coral (Moonga)',
+        caratWeight: '4.0 to 6.0 Carats',
+        metal: 'Ashtadhatu or Silver',
+        finger: 'Middle finger or Ring finger of right hand',
+        auspiciousDay: 'Saturday evening or Tuesday sunrise',
+        mantra: 'Om Namo Bhagavate Maha Sudarshanaya Hoom Phat Swaha (108 times)',
+      },
+      yantra: {
+        name: 'Sudarshana Yantra (श्री सुदर्शन यन्त्र)',
+        deity: 'Lord Maha Sudarshana',
+        planet: `Mars & Rahu${chartTag}`,
+        material: 'Consecrated Copper Plate',
+        placement: 'North-East altar or main entrance',
+        consecrationMantra: 'ॐ नमो भगवते महासुदर्शनाय हुं फट् ॥',
+        benefits: 'Cuts negative barriers and establishes invincible divine protection.',
+      },
+    };
+  }
+
+  // 1. Obstacles, Career Hurdles, Job Search, Homa Inquiry (PERSONALIZED per chart's active planet / 10th lord / Sade Sati!)
+  if (
+    text.includes('career') ||
+    text.includes('job') ||
+    text.includes('obstacle') ||
+    text.includes('delay') ||
+    text.includes('promotion') ||
+    text.includes('interview') ||
+    text.includes('exam') ||
+    text.includes('success') ||
+    text.includes('work') ||
+    text.includes('ఉద్యోగ') ||
+    text.includes('అడ్డంకులు') ||
+    text.includes('వేతన') ||
+    text.includes('வேலை') ||
+    text.includes('தடை') ||
+    text.includes('नौकरी') ||
+    text.includes('बाधा')
+  ) {
+    if (!text.includes('ganapathi') && !text.includes('ganapati')) {
+      const personalizedCareer = resolveChartDrivenCareerRemedy(
+        chartPlanetSignal,
+        explicitSadeSati,
+        chartTag
+      );
+      if (personalizedCareer) {
+        return personalizedCareer;
+      }
+    }
+    return {
+      primaryHomam: ASTROPARIHAR_HOMAMS.ganapathi,
+      secondaryHomam: ASTROPARIHAR_HOMAMS.navagraha,
+      primaryMantra: ASTROPARIHAR_MANTRAS.ganesha,
+      secondaryMantra: ASTROPARIHAR_MANTRAS.sun,
+      gemstone: {
+        name: 'Natural Emerald (Panna) or Ruby (Manikya)',
+        caratWeight: '3.25 to 5.0 Carats (Ratti)',
+        metal: 'Copper, 22k Gold, or Silver',
+        finger: 'Little Finger (Kanishtha) or Ring Finger (Anamika)',
+        auspiciousDay: 'Wednesday or Sunday sunrise during Shukla Paksha',
+        mantra: 'Om Gam Ganapataye Namaha (108 times)',
+      },
+      yantra: {
+        name: 'Surya Yantra (सूर्य यन्त्र) & Ganesha Yantra (श्री गणेश यन्त्र)',
+        deity: 'Lord Ganesha & Lord Surya Bhagavan',
+        planet: `${chartPlanetSignal || 'Ketu & Mercury (Budha)'}${chartTag}`,
+        material: 'Consecrated Copper / Brass Plate',
+        placement: 'East Wall of living room or personal study/office facing West/North',
+        consecrationMantra: 'ॐ गं गणपतये नमः ॥ & ॐ घृणि सूर्याय नमः ॥',
+        benefits: 'Dissolves workplace friction, clears Ketu-Mercury obstacles, and imparts clarity.',
+      },
+      lalKitabDualParihar: {
+        practicalUpaay: 'Offer fresh Durva grass on Wednesday mornings and drink a sip of jaggery/sugar water before key interviews.',
+        forbiddenActionVarjya: 'Never mistreat colleagues/helpers or accept unearned commissions.',
+        rationale: 'Lal Kitab 1952 canon: Mercury-Ketu harmonization clears hidden 10th house obstacles.',
+      },
+    };
+  }
+
+  // 2. Wealth, Debt, Business Stagnation, Money
   if (
     text.includes('wealth') ||
     text.includes('money') ||
@@ -632,53 +920,14 @@ export function resolveVedicRemedies(input: RemedyResolutionInput = {}): Resolve
     };
   }
 
-  // 5. Obstacles, Career Hurdles, Job Search, New Beginnings, Ketu
-  if (
-    text.includes('career') ||
-    text.includes('job') ||
-    text.includes('obstacle') ||
-    text.includes('delay') ||
-    text.includes('promotion') ||
-    text.includes('interview') ||
-    text.includes('exam') ||
-    text.includes('success') ||
-    text.includes('work') ||
-    text.includes('ఉద్యోగ') ||
-    text.includes('అడ్డంకులు') ||
-    text.includes('వేతన') ||
-    text.includes('வேலை') ||
-    text.includes('தடை') ||
-    text.includes('नौकरी') ||
-    text.includes('बाधा')
-  ) {
-    return {
-      primaryHomam: ASTROPARIHAR_HOMAMS.ganapathi,
-      secondaryHomam: ASTROPARIHAR_HOMAMS.navagraha,
-      primaryMantra: ASTROPARIHAR_MANTRAS.ganesha,
-      secondaryMantra: ASTROPARIHAR_MANTRAS.sun,
-      gemstone: {
-        name: 'Natural Ruby (Manikya) or Red Coral (Moonga)',
-        caratWeight: '3.25 to 5.0 Carats (Ratti)',
-        metal: 'Copper, 22k Gold, or Silver',
-        finger: 'Ring Finger (Anamika) of right hand',
-        auspiciousDay: 'Sunday or Tuesday sunrise during Shukla Paksha',
-        mantra: 'Om Hraam Hreem Hraum Sah Suryaya Namah (108 times)',
-      },
-      yantra: {
-        name: 'Surya Yantra (सूर्य यन्त्र) & Ganesha Yantra (श्री गणेश यन्त्र)',
-        deity: 'Lord Surya Bhagavan & Lord Ganesha',
-        planet: 'Sun (Surya) & Mercury/Ketu',
-        material: 'Consecrated Copper / Brass Plate',
-        placement: 'East Wall of living room or personal study/office facing West/North',
-        consecrationMantra: 'ॐ गं गणपतये नमः ॥ & ॐ घृणि सूर्याय नमः ॥',
-        benefits: 'Dissolves workplace friction, accelerates executive promotions, and imparts authority and clarity.',
-      },
-      lalKitabDualParihar: {
-        practicalUpaay: 'Feed crows and stray dogs with bread smeared in pure mustard oil on Saturday evenings; drink a sip of sugar water before interviews.',
-        forbiddenActionVarjya: 'Never mistreat domestic helpers, drivers, or sanitation workers. Do not take government bribes or deceive collaborators.',
-        rationale: 'Lal Kitab 1952 canon: Saturn in 10th house pacification dissolves career delays and workplace friction.',
-      },
-    };
+  // 5. Generic Homam / Dosha request with chart planet affinity (before falling back to Navagraha)
+  if ((text.includes('homa') || text.includes('homam')) && (chartPlanetSignal || explicitSadeSati)) {
+    const chartHomam = resolveChartDrivenCareerRemedy(
+      chartPlanetSignal,
+      explicitSadeSati,
+      chartTag
+    );
+    if (chartHomam) return chartHomam;
   }
 
   // 5.5 Ishta Devata & Divine Guardian Sadhana
@@ -757,55 +1006,20 @@ export function resolveVedicRemedies(input: RemedyResolutionInput = {}): Resolve
 // ---------------------------------------------------------------------------
 export const ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES = `
 ================================================================================
-CRITICAL ASTROPARIHAR CANONICAL VEDIC REMEDY RULES (MANDATORY & ZERO-DEVIATION):
+CRITICAL ASTROPARIHAR CHART-PERSONALIZED REMEDY RULES (ZERO GENERIC REPLIES):
 ================================================================================
-To maintain 100% harmony between our Remedies Portal (/remedies), generated reports (/my-reports), and your consultations, you MUST recommend ONLY from AstroParihar's official 6 Vedic Homams and sacred Mantras. NEVER recommend random external homams (such as Chandi Homam, Bagalamukhi Homam, Rudra Homam, or unlisted rituals).
+To maintain 100% chart accuracy between our Remedies Portal (/remedies), generated reports (/my-reports), and your consultations, recommend ONLY from AstroParihar's 6 official Homams (Navagraha, Ganapathi, Lakshmi Kubera, Mrityunjaya, Sudarshana, Ayush), their canonical Mantras, and Shastric Mukhi Rudrakshas — **STRICTLY MATCHED TO THE NATIVE'S SPECIFIC BIRTH CHART & ACTIVE EVIDENCE PACK ABOVE**:
 
-1. WEALTH, DEBTS, FINANCES, BUSINESS CASH FLOW:
-   - Prescribed Sacred Homam: **Lakshmi Kubera Homam (श्री लक्ष्मी कुबेर होम / లక్ష్మీ కుబేర హోమం / லக்ஷ்மி குபேர ஹோமம்)**
-     * Timing: Friday or Poornima
-     * Offering: Kamal Gatta (Lotus seeds), Bilva leaves, Cow Ghee
-   - Prescribed Mantra: **"Om Shreem Hreem Kleem Mahalakshmaye Namah"** (108 times daily) or Kanakadhara Stotram / Sri Suktam
-   - Sacred Yantra: Shree Yantra & Kubera Yantra
-   - Gemstone: Yellow Sapphire (Pukhraj) or Emerald (Panna)
+1. STRICT PERSONALIZATION MANDATE (NEVER REPEAT GENERIC TEMPLATES ACROSS BIRTH DATES):
+   - **FOR HOMAM / POOJA QUERIES (especially Career Homa / Job / Obstacles)**: NEVER default every user to Ganapathi Homam! Prescribe the exact **Recommended Homam** and **Mantra** computed in the native's VERIFIED JYOTISH EVIDENCE PACK above (which weighs their 10th house lord, active Mahadasha/Antardasha lord, Lagna, and Sade Sati status — e.g., Navagraha Homam for Saturn/Sade Sati, Sudarshana Homam for Mars/Rahu, Lakshmi Kubera Homam for Jupiter/Venus, Ayush Homam for Sun, Mrityunjaya Homam for Moon/health strain, or Ganapathi Homam for Mercury/Ketu!).
+   - **FOR RUDRAKSHA QUERIES (including peace, concentration, nakshatra & health)**: NEVER give a generic "5 Mukhi Rudraksha" to every person! Strictly prescribe the chart's **VERIFIED CANONICAL RUDRAKSHA** listed in the ground-truth section above (2, 3, 4, 5, 6, 7, 8, 9, or 12 Mukhi based on Janma Nakshatra Lord, Lagna, 5th house, Sade Sati, and Active Dasha) and explain the exact chart reason why that Mukhi suits them.
 
-2. CAREER OBSTACLES, NEW BUSINESS, JOB SEARCH, DELAYS, KETU:
-   - Prescribed Sacred Homam: **Ganapathi Homam (महागणपति होम / గణపతి హోమం / கணபதி ஹோமம்)**
-     * Timing: Wednesday, Shukla Chaturthi, or auspicious sunrise
-     * Offering: Modaka, Durva grass, Ashta Dravya, Cow Ghee
-   - Prescribed Mantra: **"Om Gam Ganapataye Namaha"** (108 times daily) & Sankata Nashana Ganesha Stotram
-   - Sacred Yantra: Ganesha Yantra / Surya Yantra
-   - Gemstone: Ruby (Manikya) or Red Coral (Moonga)
-
-3. HEALTH, LONGEVITY, CRITICAL RECOVERY, MARKESH / SATURN ILLNESS:
-   - Prescribed Sacred Homam: **Mrityunjaya Homam (महामृत्युंजय होम / మహామృత్యుంజయ హోమం / மகா மிருத்யுஞ்சய ஹோமம்)**
-     (or **Ayush Homam / ఆయుష్య హోమం / ஆயுஷ் ஹோமம்** for birthdays, child vitality, or elderly longevity)
-     * Timing: Monday, Trayodashi (Pradosham), or Masa Shivaratri
-     * Offering: Giloy herbs, Black Sesame, Cow Milk, Bilva Patra
-   - Prescribed Mantra: **Maha Mrityunjaya Mantra** ("Om Tryambakam Yajamahe Sugandhim Pushti-Vardhanam Urvarukamiva Bandhanan Mrityor Mukshiya Maamritat" 108 times daily)
-   - Sacred Yantra: Maha Mrityunjaya Yantra
-   - Gemstone: Red Coral (Moonga) or Pearl (Moti)
-
-4. EVIL EYE (DRISHTI), NEGATIVE ENERGY, ENEMIES, FEAR, RAHU / MARS:
-   - Prescribed Sacred Homam: **Sudarshana Homam (श्री सुदर्शन होम / సుదర్శన హోమం / சுதர்சன ஹோமம்)**
-     * Timing: Sunday, Wednesday, or Ekadashi
-     * Offering: Yellow Mustard (Sarshapa), Tulsi, Camphor, Cow Ghee
-   - Prescribed Mantra: **Sudarshana Maha Mantra** ("Om Namo Bhagavate Maha Sudarshanaya Hoom Phat") or Hanuman Chalisa
-   - Sacred Yantra: Sudarshana Yantra
-   - Gemstone: Hessonite (Gomed) or Red Coral (Moonga)
-
-5. PLANETARY DOSHAS, SADE SATI, TRANSIT HARMONY, GENERAL PEACE:
-   - Prescribed Sacred Homam: **Navagraha Homam (नवग्रह होम / నవగ్రహ హోమం / நவக்கிரக ஹோமம்)**
-     * Timing: Saturday or Sunday
-     * Offering: Navadhanya (9 sacred grains), 9 Graha Samidhas, Cow Ghee
-   - Prescribed Mantra: Specific Navagraha Beej Mantra (e.g. Shani: "Om Praam Preem Praum Sah Shanaischaraya Namah", Rahu: "Om Bhraam Bhreem Bhraum Sah Rahave Namah") or Gayatri Mantra
-   - Sacred Yantra: Navagraha Yantra
-   - Gemstone: Anukul Gemstone (Yellow Sapphire / Blue Sapphire with trial)
-
-6. MARRIAGE DELAYS, RELATIONSHIP HARMONY, LOVE:
-   - Prescribed Sacred Homam: **Lakshmi Kubera Homam** or **Navagraha Homam** (for Shukra/Guru peace)
-   - Prescribed Mantra: **Swayamvara Parvathi Mantra** ("Om Hreem Yogini Yogini Yogeshwari...") or Shukra Beej Mantra ("Om Draam Dreem Draum Sah Shukraya Namah" 108 times)
-   - Sacred Yantra: Shukra Yantra & Radha Krishna Yantra
+2. ASTROPARIHAR CANONICAL HOMAM REFERENCE MENU (SELECT PER CHART ABOVE):
+   - **Lakshmi Kubera Homam**: Venus/Jupiter growth, wealth/debt clearance, executive abundance (Friday/Poornima; "Om Shreem Hreem Kleem Mahalakshmaye Namah").
+   - **Ganapathi Homam**: Mercury/Ketu/Budha blocks, new startups, overcoming sudden stagnation (Wednesday/Chaturthi; "Om Gam Ganapataye Namaha").
+   - **Mrityunjaya Homam / Ayush Homam**: Health restoration, Moon/vitality recovery, Markesh/longevity, Surya/Chandra rejuvenation ("Om Tryambakam Yajamahe...").
+   - **Sudarshana Homam**: Mars/Rahu affliction, workplace rivalry, evil eye (Drishti), occult fears ("Om Namo Bhagavate Maha Sudarshanaya Hoom Phat").
+   - **Navagraha Homam**: Saturn/Sade Sati, planetary transit balance, multi-planet Dasha harmony (Saturday/Sunday; Shani/Navagraha Beej Mantra).
 
 7. DUAL-PARIHAR & LAL KITAB UPAAY + VARJYA (FORBIDDEN ACTIONS) DIRECTIVE:
    Along with the Classical Vedic remedy (Homam/Mantra/Gemstone), provide an everyday low-cost Lal Kitab Upaay and a Varjya Alert (Action to avoid permanently based on chart placement).
@@ -866,6 +1080,13 @@ export function generate48DayRemedyProtocol(params: {
   planet?: string;
   concern?: string;
   language?: string;
+  lagna?: string;
+  moonRashi?: string;
+  dasha?: string;
+  chart?: any;
+  sadeSatiActive?: boolean;
+  nakshatraLord?: string;
+  tenthLord?: string;
 }): RemedyProtocol48Day {
   const lang = params.language || 'English';
   const isTelugu = lang === 'Telugu';
@@ -876,6 +1097,13 @@ export function generate48DayRemedyProtocol(params: {
     domain: params.domain,
     planet: params.planet,
     concern: params.concern,
+    lagna: params.lagna || params.chart?.ascendant,
+    moonRashi: params.moonRashi || params.chart?.moonSign,
+    dasha: params.dasha || (params.chart?.dasha ? `${params.chart.dasha.currentMahadasha} - ${params.chart.dasha.currentAntardasha}` : undefined),
+    chart: params.chart,
+    sadeSatiActive: params.sadeSatiActive ?? Boolean(params.chart?.sadeSati?.active),
+    nakshatraLord: params.nakshatraLord || params.chart?.nakshatraLord,
+    tenthLord: params.tenthLord,
   });
 
   const now = new Date();

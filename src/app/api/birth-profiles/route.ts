@@ -278,11 +278,61 @@ export async function POST(request: NextRequest) {
     if (action === 'update') {
       const profileId = String(body.profileId || body.profile?.id || '');
       const partial = body.profile || body;
-      const idx = profiles.findIndex((item) => item.id === profileId);
+      let idx = profiles.findIndex((item) => item.id === profileId);
+      if (idx === -1 && profileId === `bp_${uid}` && profiles.length > 0) {
+        idx = profiles.findIndex((item) => item.active || item.type === 'Myself');
+        if (idx === -1) idx = 0;
+      }
+
       if (idx === -1) {
+        const nextType = partial.type !== undefined ? String(partial.type) : 'Myself';
+        const meta = getRelationMeta(nextType);
+        const nextName = String(partial.name || userData?.name || 'My Profile').trim();
+        const nextDob = String(partial.dob || userData?.dob || '').trim();
+        const nextTime = String(partial.time || partial.tob || userData?.tob || '12:00 PM').trim() || '12:00 PM';
+        const nextPlace = String(partial.place || partial.pob || userData?.pob || 'New Delhi, India').trim() || 'New Delhi, India';
+        const nextGender = String(partial.gender || userData?.gender || 'Male');
+        const nextLat = partial.lat !== undefined ? String(partial.lat) : (userData?.lat || '');
+        const nextLon = partial.lon !== undefined ? String(partial.lon) : (userData?.lon || '');
+
+        const signs = enrichAstroSigns({
+          name: nextName,
+          dob: nextDob,
+          time: nextTime,
+          place: nextPlace,
+          gender: nextGender,
+          lat: nextLat,
+          lon: nextLon,
+        });
+
+        const makeActive = partial.setAsActive === true || partial.active === true || profiles.length === 0;
+        const upsertedItem: StoredBirthProfile = {
+          id: profileId || `bp_${uid}`,
+          name: nextName,
+          type: nextType,
+          gender: nextGender,
+          dob: nextDob,
+          time: nextTime,
+          place: nextPlace,
+          lat: nextLat,
+          lon: nextLon,
+          zodiac: signs.zodiac,
+          sign: signs.sign,
+          moonSign: signs.moonSign,
+          nakshatra: signs.nakshatra,
+          emoji: meta.emoji,
+          color: meta.color,
+          active: makeActive,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        const next = makeActive
+          ? profiles.map((item) => ({ ...item, active: false })).concat(upsertedItem)
+          : [...profiles, upsertedItem];
+        const saved = await persistUserProfiles(uid, next);
         return NextResponse.json(
-          { success: false, error: 'Profile not found' },
-          { status: 404, headers: NO_CACHE_CORS_HEADERS }
+          { success: true, profile: upsertedItem, ...saved },
+          { headers: NO_CACHE_CORS_HEADERS }
         );
       }
       const existing = profiles[idx];

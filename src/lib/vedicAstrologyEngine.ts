@@ -63,6 +63,28 @@ export interface CanonicalGemstoneDetails {
   selectionSummary: string;
 }
 
+export interface RudrakshaSpec {
+  mukhi: number;
+  name: string;
+  sanskritName: string;
+  planet: string;
+  deity: string;
+  mantra: string;
+  wearingDay: string;
+  threadOrMetal: string;
+  benefits: string;
+}
+
+export interface CanonicalRudrakshaDetails {
+  ascendant: string;
+  nakshatra: string;
+  nakshatraLord: string;
+  primary: RudrakshaSpec & { basis: string };
+  mindPeaceBead: RudrakshaSpec;
+  careerPowerBead: RudrakshaSpec;
+  selectionSummary: string;
+}
+
 export interface AshtakootScoreItem {
   koot: string;
   score: string;
@@ -2501,6 +2523,108 @@ export function calculateBirthChartData(
 
   const currentYear = new Date().getFullYear();
 
+  const PLANET_RUDRAKSHA_MAP: Record<string, RudrakshaSpec> = {
+    Sun: {
+      mukhi: 12,
+      name: '12 Mukhi Rudraksha (Dwadashaditya)',
+      sanskritName: 'द्वादश मुखी रुद्राक्ष',
+      planet: 'Sun',
+      deity: 'Lord Surya (Twelve Adityas)',
+      mantra: 'Om Kraum Ksaum Raum Namah (108 times)',
+      wearingDay: 'Sunday morning at sunrise',
+      threadOrMetal: 'Red silk thread or 22k Gold capping',
+      benefits: 'Bestows executive clarity, fearless concentration, willpower, and radiant authority.',
+    },
+    Moon: {
+      mukhi: 2,
+      name: '2 Mukhi Rudraksha (Ardhanarishvara)',
+      sanskritName: 'द्वि मुखी रुद्राक्ष',
+      planet: 'Moon',
+      deity: 'Lord Ardhanarishvara (Shiva-Parvathi)',
+      mantra: 'Om Namah (108 times)',
+      wearingDay: 'Monday morning during Shukla Paksha',
+      threadOrMetal: 'White silk thread or Pure Silver capping',
+      benefits: 'Stabilizes turbulent emotions, cures mental restlessness, and nurtures calm single-pointed focus.',
+    },
+    Mars: {
+      mukhi: 3,
+      name: '3 Mukhi Rudraksha (Agni Deva)',
+      sanskritName: 'त्रि मुखी रुद्राक्ष',
+      planet: 'Mars',
+      deity: 'Agni Devata (Sacred Transformative Fire)',
+      mantra: 'Om Kleem Namah (108 times)',
+      wearingDay: 'Tuesday morning after bath',
+      threadOrMetal: 'Red cotton/silk thread or Copper',
+      benefits: 'Burns past anxiety and self-doubt, ignites decisive focus, stamina, and fearless action.',
+    },
+    Mercury: {
+      mukhi: 4,
+      name: '4 Mukhi Rudraksha (Lord Brahma)',
+      sanskritName: 'चतुर्मुखी रुद्राक्ष',
+      planet: 'Mercury',
+      deity: 'Lord Brahma & Goddess Saraswati',
+      mantra: 'Om Hreem Namah (108 times)',
+      wearingDay: 'Wednesday morning',
+      threadOrMetal: 'Yellow or Green silk thread / Silver',
+      benefits: 'Classical bead for deep concentration, analytical memory, articulate speech, and study focus.',
+    },
+    Jupiter: {
+      mukhi: 5,
+      name: '5 Mukhi Rudraksha (Kalagni Rudra)',
+      sanskritName: 'पञ्च मुखी रुद्राक्ष',
+      planet: 'Jupiter',
+      deity: 'Lord Shiva (Kalagni Rudra) & Brihaspati',
+      mantra: 'Om Hreem Namah (108 times)',
+      wearingDay: 'Thursday morning at sunrise',
+      threadOrMetal: 'Yellow silk thread or Gold',
+      benefits: 'Awakens Guru wisdom, meditative tranquility, ethical clarity, and sustained inner peace.',
+    },
+    Venus: {
+      mukhi: 6,
+      name: '6 Mukhi Rudraksha (Lord Kartikeya)',
+      sanskritName: 'षट् मुखी रुद्राक्ष',
+      planet: 'Venus',
+      deity: 'Lord Kartikeya (Shanmukha)',
+      mantra: 'Om Hreem Hum Namah (108 times)',
+      wearingDay: 'Friday morning',
+      threadOrMetal: 'White silk thread or Silver',
+      benefits: 'Steadies sensory distraction, deepens mental composure, emotional poise, and creative concentration.',
+    },
+    Saturn: {
+      mukhi: 7,
+      name: '7 Mukhi Rudraksha (Saptarishi & Mahalakshmi)',
+      sanskritName: 'सप्त मुखी रुद्राक्ष',
+      planet: 'Saturn',
+      deity: 'Goddess Mahalakshmi & Saptarishis',
+      mantra: 'Om Hum Namah (108 times)',
+      wearingDay: 'Saturday morning after sunrise',
+      threadOrMetal: 'Black silk thread or Silver',
+      benefits: 'Pacifies Saturn/Sade Sati heaviness, anxiety, and delays; restores patient endurance and prosperity.',
+    },
+    Rahu: {
+      mukhi: 8,
+      name: '8 Mukhi Rudraksha (Lord Vighnaharta Ganesha)',
+      sanskritName: 'अष्ट मुखी रुद्राक्ष',
+      planet: 'Rahu',
+      deity: 'Lord Maha Ganapathi',
+      mantra: 'Om Hum Namah (108 times)',
+      wearingDay: 'Wednesday or Saturday morning',
+      threadOrMetal: 'Red silk thread or Silver',
+      benefits: 'Cuts through Rahu mental fog, overthinking, and sudden obstacles; clears intellectual focus.',
+    },
+    Ketu: {
+      mukhi: 9,
+      name: '9 Mukhi Rudraksha (Goddess Navadurga)',
+      sanskritName: 'नव मुखी रुद्राक्ष',
+      planet: 'Ketu',
+      deity: 'Goddess Durga & Bhairava',
+      mantra: 'Om Hreem Hum Namah (108 times)',
+      wearingDay: 'Tuesday or Saturday morning',
+      threadOrMetal: 'Red silk thread or Silver',
+      benefits: 'Grounds Ketu detachment and subtle fears, cultivating fearless concentration and spiritual depth.',
+    },
+  };
+
   // Compute live Shani Sade Sati status against Saturn's current sidereal sign
   let sadeSati = {
     active: false,
@@ -2546,6 +2670,71 @@ export function calculateBirthChartData(
       };
     }
   } catch {}
+
+  const normPlanet = (raw?: string): string => {
+    const s = String(raw || '').split(' ')[0].trim();
+    if (!s) return 'Moon';
+    const match = Object.keys(PLANET_RUDRAKSHA_MAP).find(
+      (k) => k.toLowerCase() === s.toLowerCase() || s.toLowerCase().startsWith(k.toLowerCase().slice(0, 3))
+    );
+    return match || 'Moon';
+  };
+
+  const lord10 = RASHIS[(lagnaIndex + 9) % 12].lord;
+  const moonNakshatraLord = normPlanet(moonAstro.nakshatraLord);
+  const currentMahaLord = normPlanet(dasha.currentMahadasha);
+  const currentAntarLord = normPlanet(dasha.currentAntardasha);
+
+  const rudrakshaScores: Record<string, { score: number; reasons: string[] }> = {};
+  Object.keys(PLANET_RUDRAKSHA_MAP).forEach((p) => {
+    rudrakshaScores[p] = { score: 0, reasons: [] };
+  });
+
+  const addRudraWeight = (pl: string, pts: number, reason: string) => {
+    const key = normPlanet(pl);
+    if (!rudrakshaScores[key]) return;
+    rudrakshaScores[key].score += pts;
+    rudrakshaScores[key].reasons.push(reason);
+  };
+
+  addRudraWeight(moonNakshatraLord, 4, `Janma Nakshatra ${moonAstro.nakshatraName} ruler (${moonNakshatraLord})`);
+  addRudraWeight(currentMahaLord, 3, `active ${currentMahaLord} Mahadasha`);
+  addRudraWeight(currentAntarLord, 2, `active ${currentAntarLord} Antardasha`);
+  addRudraWeight(lord1, 2, `${lagnaRashi.name} Lagna lord (${lord1})`);
+  addRudraWeight(lord5, 2, `5th Buddhi/Mind house lord (${lord5})`);
+  if (sadeSati.active) {
+    addRudraWeight('Saturn', 3, `active Shani Sade Sati (${sadeSati.phase})`);
+  }
+
+  planetaryDegrees.forEach((pl: any) => {
+    const hNum = typeof pl?.houseNum === 'number' ? pl.houseNum : parseInt(String(pl?.house || ''), 10);
+    if (hNum === 1 || hNum === 4 || hNum === 5) {
+      addRudraWeight(pl.planet, 2, `${pl.planet} in Mind/Lagna House ${hNum}`);
+    }
+    if (/Debilitated|Enemy Sign/i.test(String(pl?.status || ''))) {
+      addRudraWeight(pl.planet, 1, `${pl.planet} requiring balancing (${pl.status})`);
+    }
+  });
+
+  const sortedRudrakshaPlanets = Object.entries(rudrakshaScores).sort((a, b) => b[1].score - a[1].score);
+  const topRudraPlanet = sortedRudrakshaPlanets[0]?.[0] || moonNakshatraLord;
+  const topRudraReasons = sortedRudrakshaPlanets[0]?.[1]?.reasons?.slice(0, 3).join(', ') || `${moonAstro.nakshatraName} Nakshatra`;
+  const primaryRudraSpec = PLANET_RUDRAKSHA_MAP[topRudraPlanet] || PLANET_RUDRAKSHA_MAP.Moon;
+  const mindPeaceBead = PLANET_RUDRAKSHA_MAP[moonNakshatraLord] || primaryRudraSpec;
+  const careerPowerBead = PLANET_RUDRAKSHA_MAP[normPlanet(lord10)] || PLANET_RUDRAKSHA_MAP[currentMahaLord] || primaryRudraSpec;
+
+  const canonicalRudraksha: CanonicalRudrakshaDetails = {
+    ascendant: lagnaRashi.name,
+    nakshatra: moonAstro.nakshatraName,
+    nakshatraLord: moonNakshatraLord,
+    primary: {
+      ...primaryRudraSpec,
+      basis: topRudraReasons,
+    },
+    mindPeaceBead,
+    careerPowerBead,
+    selectionSummary: `${primaryRudraSpec.name} (${primaryRudraSpec.planet}) derived from ${topRudraReasons}. Mind/Concentration anchor (${moonAstro.nakshatraName}): ${mindPeaceBead.name}. Career anchor (10th Lord ${lord10}): ${careerPowerBead.name}.`,
+  };
 
   return {
     name,
@@ -2606,6 +2795,7 @@ export function calculateBirthChartData(
     sadeSati,
     ishtaDevata,
     canonicalGemstone,
+    canonicalRudraksha,
     predictions: {
       career: `${lagnaRashi.name} Ascendant with ${sunRashi.name} Sun positions you favorably for leadership, advisory excellence, executive management, or specialized high-skill ventures.`,
       finance: `Dhana configurations governed by ${RASHIS[(lagnaIndex + 1) % 12].lord} highlight progressive financial accumulation with favorable opportunities throughout ${currentYear}.`,
@@ -2721,6 +2911,14 @@ VERIFIED CANONICAL RATNA (GEMSTONE GROUND TRUTH FOR ${chart.ascendant.toUpperCas
   * Benefic Stone (5th Lord ${chart.canonicalGemstone.beneficStone.planet}): ${chart.canonicalGemstone.beneficStone.name}
 - Gemstones to Strictly Avoid: ${chart.canonicalGemstone.avoidStones.length > 0 ? chart.canonicalGemstone.avoidStones.join('; ') : 'None from 6/8/12 rule'} (${chart.canonicalGemstone.avoidReason})
 - GEMSTONE CONSISTENCY MANDATE: Whenever the devotee asks about gemstones, birthstones, lucky stones, or Ratna Pariksha, you MUST consistently recommend "${chart.canonicalGemstone.primary.name}" (${chart.canonicalGemstone.primary.planet}) as the primary gemstone and mention only their Trikona Life/Lucky/Benefic stones above. NEVER change this recommendation across days or devices.
+
+${(chart as any).canonicalRudraksha ? `VERIFIED CANONICAL RUDRAKSHA (RUDRAKSHA SHASTRA GROUND TRUTH FOR ${chart.name.toUpperCase()}):
+- Primary Recommended Rudraksha: ${(chart as any).canonicalRudraksha.primary.name} (Planet: ${(chart as any).canonicalRudraksha.primary.planet}, Deity: ${(chart as any).canonicalRudraksha.primary.deity})
+  * Derivation Basis: ${(chart as any).canonicalRudraksha.primary.basis}
+  * Energization Mantra: "${(chart as any).canonicalRudraksha.primary.mantra}" | Day: ${(chart as any).canonicalRudraksha.primary.wearingDay} | Thread/Metal: ${(chart as any).canonicalRudraksha.primary.threadOrMetal}
+- Nakshatra Peace & Concentration Anchor (${chart.nakshatra} / ${chart.nakshatraLord}): ${(chart as any).canonicalRudraksha.mindPeaceBead.name} (${(chart as any).canonicalRudraksha.mindPeaceBead.mantra})
+- Career & Karma Power Bead (10th House): ${(chart as any).canonicalRudraksha.careerPowerBead.name}
+- RUDRAKSHA CONSISTENCY MANDATE: NEVER give a generic "5 Mukhi Rudraksha" unless this specific chart's verified primary/peace bead above IS 5 Mukhi! Strictly recommend "${(chart as any).canonicalRudraksha.primary.name}" (or "${(chart as any).canonicalRudraksha.mindPeaceBead.name}" for pure mind/concentration/nakshatra queries) along with their exact astrological derivation.` : ''}
 
 CRITICAL DIRECTIVES FOR ACHARYA PARIHAR REGARDING ASTRONOMICAL & CHART QUERIES:
 1. TEST & CALCULATION INQUIRIES: If the devotee asks to test your astronomical calculation capability, or requests exact degrees, Lagna, Ayanamsa, planetary positions, or nakshatras without predictions/remedies:
@@ -3311,8 +3509,30 @@ export function analyzeInquiryEvidence(
     q.includes('यज्ञ')
   ) {
     domain = 'homam';
-    domainTitle = 'Sacred Vedic Agni Homam & Hawan Ritual';
-    targetHouses = [9, 1, 5, 11];
+    if (
+      q.includes('career') ||
+      q.includes('job') ||
+      q.includes('business') ||
+      q.includes('work') ||
+      q.includes('promotion') ||
+      q.includes('ఉద్యోగ') ||
+      q.includes('नौकरी')
+    ) {
+      domainTitle = 'Personalized Career Homam & 10th House Karma Alignment';
+      targetHouses = [10, 6, 11, 1];
+    } else if (q.includes('wealth') || q.includes('money') || q.includes('finance') || q.includes('debt')) {
+      domainTitle = 'Personalized Wealth Homam & Dhana-Labha Alignment';
+      targetHouses = [2, 11, 9, 1];
+    } else if (q.includes('health') || q.includes('illness') || q.includes('longevity')) {
+      domainTitle = 'Personalized Arogyam & Longevity Homam';
+      targetHouses = [1, 6, 8, 12];
+    } else if (q.includes('marriage') || q.includes('relationship') || q.includes('partner')) {
+      domainTitle = 'Personalized Matrimonial Harmony Homam';
+      targetHouses = [7, 2, 5, 11];
+    } else {
+      domainTitle = 'Sacred Vedic Agni Homam & Hawan Ritual';
+      targetHouses = [9, 1, 5, 11];
+    }
   } else if (
     q.includes('mantra') ||
     q.includes('japa') ||
@@ -3653,7 +3873,14 @@ export function analyzeInquiryEvidence(
 
   const supportingFactors: string[] = [];
   const contradictoryFactors: string[] = [];
-  let primaryAfflictedPlanet = domain === 'marriage' ? 'Venus' : 'Rahu';
+  const defaultFocusLord =
+    relevantHouses[0]?.lord || chart.ascendantLord || 'Jupiter';
+  let primaryAfflictedPlanet =
+    domain === 'marriage'
+      ? 'Venus'
+      : domain === 'career' || targetHouses[0] === 10
+      ? defaultFocusLord
+      : (chart.dasha.currentMahadasha.split(' ')[0] || defaultFocusLord);
 
   if (domain === 'ishta_devata' && chart.ishtaDevata) {
     primaryAfflictedPlanet = chart.ishtaDevata.governingPlanet;

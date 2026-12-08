@@ -195,7 +195,7 @@ export default function HomaServicePage() {
                     <p className="text-2xl font-serif font-extrabold text-[#F6D075]">
                       नवग्रह शान्ति हवन (Navagraha Shanti)
                     </p>
-                    <p className="text-xs text-white/80">Saturday · 6:00 – 9:00 AM · 3–4 hours</p>
+                    <p className="text-xs text-white/80">Saturday or Sunday · 6:00 – 9:00 AM · 3–4 hours</p>
                   </div>
                   <div className="p-4 rounded-2xl bg-[#F8F3EA] border border-[#E5D9C8]">
                     <p className="text-xs font-bold text-[#713B32] uppercase mb-1">

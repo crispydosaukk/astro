@@ -32,9 +32,15 @@ export function isGemstoneQuery(query: string): boolean {
   return en.test(q) || indic.test(query);
 }
 
+export function isRudrakshaQuery(query: string): boolean {
+  if (!query || typeof query !== 'string') return false;
+  return /\brudraksh(a|am)?\b|\bmukhi\b|రుద్రాక్ష|रुद्राक्ष|ருத்ராட்ச|ರುದ್ರಾಕ್ಷ|രുദ്രാക്ഷ/i.test(query);
+}
+
 export function isRemedyExplicitlyRequested(query: string): boolean {
   if (!query || typeof query !== 'string') return false;
   if (isGemstoneQuery(query)) return true;
+  if (isRudrakshaQuery(query)) return true;
   const q = query.trim().toLowerCase();
 
   const englishKeywords = [
@@ -286,8 +292,11 @@ export function generateVedicFallbackResponse(params: {
     pariharProtocol ||
     (chart
       ? generate48DayRemedyProtocol({
-          domain: evidence?.domainTitle || 'All-Round Prosperity & Peace',
+          domain: evidence?.domain || evidence?.domainTitle || 'All-Round Prosperity & Peace',
+          planet: evidence?.primaryAfflictedPlanet,
           concern: userQuery,
+          language,
+          chart,
         })
       : null);
 
@@ -306,6 +315,10 @@ export function generateVedicFallbackResponse(params: {
       userQuery
     );
   const gemAsked = isGemstoneQuery(userQuery);
+  const rudrakshaAsked = isRudrakshaQuery(userQuery);
+  const isMindConcentrationQuery = /peace|concentration|focus|calm|stress|anxiety|mind|study|memory|meditation|శాంతి|ఏకాగ్రత|शांति|एकाग्रता|ध्यान/i.test(
+    userQuery
+  );
   const domain = evidence?.domain || 'general';
 
   if (isDirectCalculation && chart) {
@@ -364,6 +377,22 @@ I am **${personaName}**, your Vedic Ratna Shastra & Jyotish guide. Based on your
 ${cg.avoidReason}
 
 May this consecrated Ratna harmonize your planetary aura and bring enduring prosperity. **Om Shanti!**`;
+  } else if (rudrakshaAsked && chart?.canonicalRudraksha) {
+    const cr = chart.canonicalRudraksha;
+    const chosenBead = isMindConcentrationQuery && cr.mindPeaceBead ? cr.mindPeaceBead : cr.primary;
+    responseBody = `**Namaste and Divine Blessings!** 🙏
+
+I am **${personaName}**, your Vedic Rudraksha Shastra & Jyotish guide. Based on your deterministic birth chart (**${chart.ascendant}** Lagna, **${chart.moonSign}** Moon Sign, **${chart.nakshatra}** Nakshatra ruled by **${chart.nakshatraLord}**, Active Dasha: **${dashaSummary}**), here is your personalized Rudraksha prescription:
+
+### 📿 Verified Personal Rudraksha Recommendation (${chosenBead.name})
+• **Recommended Bead**: **${chosenBead.name}** (${chosenBead.sanskritName}) — Governed by **${chosenBead.planet}** (${chosenBead.deity})
+• **Why Specifically for Your Birth Date**: ${isMindConcentrationQuery ? `Your Janma Nakshatra **${chart.nakshatra}** is ruled by **${chart.nakshatraLord}**, making **${chosenBead.name}** the natural stabilizer for peace and single-pointed concentration.` : cr.primary.basis}
+• **Energization (Prana-Pratishtha) Mantra**: "${chosenBead.mantra}"
+• **Wearing Day & Thread**: **${chosenBead.wearingDay}** strung in **${chosenBead.threadOrMetal}**
+• **Primary Benefits**: ${chosenBead.benefits}
+• **Supportive Chart Anchor**: ${chosenBead.mukhi === cr.primary.mukhi ? `${cr.careerPowerBead.name} for 10th-house career strength` : `${cr.primary.name} (${cr.primary.basis})`}
+
+May Lord Shiva's sacred Rudraksha steady your prana, sharpen clarity, and illuminate your path with deep inner peace. **Om Namah Shivaya!**`;
   } else if (isTelugu) {
     let domainSpecificInsights = '';
     if (domain === 'career' || domain === 'profession') {
@@ -608,6 +637,8 @@ export interface UnifiedAiConsultationInput {
     lon?: string;
   };
   userMemoryContext?: string;
+  channel?: 'chat' | 'voice';
+  isInterrupted?: boolean;
 }
 
 export async function runUnifiedAiConsultation(input: UnifiedAiConsultationInput) {
@@ -618,6 +649,8 @@ export async function runUnifiedAiConsultation(input: UnifiedAiConsultationInput
     persona,
     birthInfo,
     userMemoryContext = '',
+    channel = 'chat',
+    isInterrupted = false,
   } = input;
 
   const currentYear = new Date().getFullYear();
@@ -795,6 +828,12 @@ CRITICAL DIRECTIVE FOR ACHARYA PARIHAR:
           planet: evidence.primaryAfflictedPlanet,
           concern: latestUserMessage,
           language,
+          lagna: chart.ascendant,
+          moonRashi: chart.moonSign,
+          dasha: `${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}`,
+          chart,
+          sadeSatiActive: Boolean(chart.sadeSati?.active),
+          nakshatraLord: chart.nakshatraLord,
         });
 
         if (evidence.domain === 'ishta_devata' && chart.ishtaDevata) {
@@ -921,6 +960,20 @@ VERIFIED CANONICAL GEMSTONE (RATNA SHASTRA GROUND TRUTH):
 - Secondary Trikona Options: Life Stone (${cg.lifeStone.planet}): ${cg.lifeStone.name} | Lucky Stone (${cg.luckyStone.planet}): ${cg.luckyStone.name} | Benefic Stone (${cg.beneficStone.planet}): ${cg.beneficStone.name}
 - Gemstones to Avoid: ${cg.avoidStones.length > 0 ? cg.avoidStones.join('; ') : 'None'} (${cg.avoidReason})
 - CRITICAL GEMSTONE DIRECTIVE: If asked for gemstone, stone, or Ratna recommendations, you MUST strictly recommend "${cg.primary.name}" (${cg.primary.planet}) as their primary gemstone along with weight, metal, finger, day, and stones to avoid. NEVER contradict or change this primary gemstone across conversations or days.` : ''}
+${(chart as any).canonicalRudraksha ? (() => {
+        const cr = (chart as any).canonicalRudraksha;
+        const isPeaceFocus = /peace|concentration|focus|calm|stress|anxiety|mind|study|memory|meditation|nakshatra|శాంతి|ఏకాగ్రత|शांति|एकाग्रता|ध्यान/i.test(latestUserMessage);
+        const targetBead = isPeaceFocus && cr.mindPeaceBead ? cr.mindPeaceBead : cr.primary;
+        return `
+================================================================================
+VERIFIED CANONICAL RUDRAKSHA (PERSONALIZED TO ${chart.name.toUpperCase()} / ${chart.nakshatra.toUpperCase()}):
+================================================================================
+- Prescribed Canonical Rudraksha: ${targetBead.name} (${targetBead.planet} — ${targetBead.deity})
+  * Chart Basis: ${isPeaceFocus ? `Janma Nakshatra ${chart.nakshatra} ruler ${chart.nakshatraLord} & Moon sign ${chart.moonSign} (Mind/Concentration focus)` : cr.primary.basis}
+  * Energization Mantra: "${targetBead.mantra}" | Day: ${targetBead.wearingDay} | Thread/Metal: ${targetBead.threadOrMetal}
+- Overall Chart Rudraksha: ${cr.primary.name} (${cr.primary.basis}) | Career 10th-House Anchor: ${cr.careerPowerBead.name}
+- CRITICAL RUDRAKSHA DIRECTIVE: If asked for Rudraksha (for peace, concentration, health, or nakshatra), you MUST strictly prescribe "${targetBead.name}" based on their chart coordinates above. NEVER default to "5 Mukhi Rudraksha" unless "${targetBead.name}" is specifically 5 Mukhi!`;
+      })() : ''}
 ${chart.sadeSati || Array.isArray(chart.doshas) ? `
 ================================================================================
 VERIFIED SADE SATI & NATAL DOSHA GROUND TRUTH:
@@ -955,10 +1008,26 @@ ${isPastYearInquiry ? `4. RETROSPECTIVE ANALYSIS: Discuss historical years stric
       ? 'Malayalam script (മലയാളം)'
       : 'English';
 
-  const selectedAstrologer = astrologerId
-    ? DEFAULT_AI_ASTROLOGERS.find((a) => a.id === astrologerId || a.name === astrologerId)
-    : null;
-  const astrologerName = selectedAstrologer?.name || 'Acharya Parihar';
+  const normAstroId = (astrologerId || '').trim().toLowerCase();
+  const normPersona = (persona || '').trim().toLowerCase();
+  const selectedAstrologer =
+    (normAstroId || normPersona
+      ? DEFAULT_AI_ASTROLOGERS.find((a) => {
+          const aId = a.id.toLowerCase();
+          const aName = a.name.toLowerCase();
+          return (
+            aId === normAstroId ||
+            aId === `ai-${normAstroId}` ||
+            `ai-${aId}` === normAstroId ||
+            aName === normAstroId ||
+            (normPersona && (aName === normPersona || aId === normPersona)) ||
+            (normAstroId.length >= 4 && aId.includes(normAstroId))
+          );
+        })
+      : null) ||
+    DEFAULT_AI_ASTROLOGERS.find((a) => a.id === 'ai-acharya-devavrat') ||
+    DEFAULT_AI_ASTROLOGERS[0];
+  const astrologerName = selectedAstrologer?.name || persona || 'Acharya Devavrat Shastri';
   const astrologerDiscipline = selectedAstrologer?.primaryDiscipline || 'Vedic Jyotish';
   const astrologerStyle = selectedAstrologer?.consultationStyle || 'Vedic & Remedial';
   const astrologerPersona = selectedAstrologer?.systemPersonaPrompt || persona || '';
@@ -985,6 +1054,13 @@ ${isIndic ? `- Even if the devotee asks in English, respond 100% in ${language} 
 - NEVER ask questions back to the devotee at the end of your response.${userContext}${userMemoryContext}${birthChartSummary}${evidencePrompt}
 
 ${isRemedyRequested ? ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES : ''}
+${
+  channel === 'voice'
+    ? `\nVOICE CALL DELIVERY FORMAT:\n- Format the JSON "reply" field as clear natural spoken paragraphs without markdown (*, **, #, bullet dashes) so voice synthesis reads naturally, while delivering the EXACT SAME planetary diagnosis, timing window, and prescriptions.${
+        isInterrupted ? `\n- Devotee redirected while speaking ("${latestUserMessage}"). Answer this question directly.` : ''
+      }`
+    : ''
+}
 
 ===============================================================================
 STRUCTURED CONSULTATION FORMAT REQUIREMENT (MANDATORY & ZERO-DEVIATION):
@@ -1064,6 +1140,7 @@ You MUST respond STRICTLY in JSON format matching this schema:
             model: 'gpt-4o',
             messages: conversationMessages,
             temperature: optimalTemperature,
+            seed: 42,
             max_tokens: 2500,
             response_format: { type: 'json_object' },
           }),
@@ -1084,6 +1161,7 @@ You MUST respond STRICTLY in JSON format matching this schema:
                 model: 'gpt-4o-mini',
                 messages: conversationMessages,
                 temperature: Math.min(optimalTemperature, 0.25),
+                seed: 42,
                 max_tokens: 2000,
                 response_format: { type: 'json_object' },
               }),
@@ -1213,6 +1291,24 @@ You MUST respond STRICTLY in JSON format matching this schema:
           : language === 'Hindi'
           ? `**निर्धारित मुख्य रत्न (${chart.ascendant} लग्न)**: आपकी जन्म कुंडली के अनुसार आपका प्रामाणिक मुख्य रत्न **${cg.primary.name}** (${cg.primary.planet} — ${cg.primary.metal}, ${cg.primary.finger}) है।\n\n`
           : `**Verified Canonical Gemstone (${chart.ascendant} Ascendant)**: Based on your natal chart, your consistent primary gemstone is **${cg.primary.name}** (${cg.primary.planet} — ${cg.primary.caratWeight}, set in ${cg.primary.metal}, ${cg.primary.finger}).\n\n`;
+      mainReply = prefix + mainReply;
+    }
+  }
+
+  // Enforce Canonical Rudraksha without falling back to generic 5 Mukhi across users
+  const rudrakshaAsked = !isPastYearInquiry && isRudrakshaQuery(latestUserMessage);
+  if (rudrakshaAsked && chart && (chart as any).canonicalRudraksha && mainReply) {
+    const cr = (chart as any).canonicalRudraksha;
+    const isPeaceFocus = /peace|concentration|focus|calm|stress|anxiety|mind|study|memory|meditation|nakshatra|శాంతి|ఏకాగ్రత|शांति|एकाग्रता|ध्यान/i.test(latestUserMessage);
+    const targetBead = isPeaceFocus && cr.mindPeaceBead ? cr.mindPeaceBead : cr.primary;
+    const mukhiRegex = new RegExp(`\\b${targetBead.mukhi}\\s*[- ]?mukhi\\b`, 'i');
+    if (!mukhiRegex.test(mainReply)) {
+      const prefix =
+        language === 'Telugu'
+          ? `**నిర్ధారిత వ్యక్తిగత రుద్రాక్ష (${chart.nakshatra} నక్షత్రం / ${chart.ascendant} లగ్నం)**: మీ జన్మ కుండలి మరియు నక్షత్ర అధిపతి (${targetBead.planet}) ప్రకారం మీకు ప్రత్యేకమైన **${targetBead.name}** అత్యంత శుభప్రదమైనది (${targetBead.wearingDay}, మంత్రం: "${targetBead.mantra}").\n\n`
+          : language === 'Hindi'
+          ? `**निर्धारित व्यक्तिगत रुद्राक्ष (${chart.nakshatra} नक्षत्र / ${chart.ascendant} लग्न)**: आपकी जन्म कुंडली एवं ग्रह स्वामी (${targetBead.planet}) के अनुसार आपके लिए **${targetBead.name}** सर्वाधिक शुभ एवं फलदायी है (${targetBead.wearingDay}, मंत्र: "${targetBead.mantra}")।\n\n`
+          : `**Verified Chart-Personal Rudraksha (${chart.nakshatra} Nakshatra / ${chart.ascendant} Lagna)**: Based specifically on your birth chart (${isPeaceFocus ? `Moon Nakshatra ${chart.nakshatra} ruler ${chart.nakshatraLord}` : cr.primary.basis}), your auspicious Rudraksha is **${targetBead.name}** (${targetBead.planet} — wear on ${targetBead.wearingDay}, Mantra: "${targetBead.mantra}").\n\n`;
       mainReply = prefix + mainReply;
     }
   }

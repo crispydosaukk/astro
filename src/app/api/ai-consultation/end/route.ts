@@ -51,6 +51,7 @@ export async function POST(req: Request) {
           moonRashi: chart.moonSign,
           dasha: `${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}`,
           name: birthDetails.name || 'Devotee',
+          chart,
         });
         astroContext = {
           ...astroContext,

@@ -5,6 +5,7 @@ import { DEFAULT_AI_ASTROLOGERS, AIAstrologer } from '@/lib/aiAstrologerData';
 import { ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES, resolveVedicRemedies } from '@/lib/vedicRemediesEngine';
 import { calculateBirthChartData, formatChartSummaryForAI } from '@/lib/vedicAstrologyEngine';
 import { fetchWithOpenAIFallback, getServerOpenAIApiKey } from '@/lib/aiConfig';
+import { runUnifiedAiConsultation } from '@/lib/unifiedAiChatCore';
 import {
   normalizeVoiceGenderAndId,
   synthesizeSmoothAstrologerSpeech,
@@ -481,21 +482,33 @@ function generateDynamicVedicReply(
     text.includes('தொழில்') ||
     text.includes('வேலை')
   ) {
-    const remedy = extractPrescribedRemedy(userText || '', 'ganapathi career', astroContext);
+    const resolvedCareer = resolveVedicRemedies({
+      domain: 'career',
+      concern: userText || 'career',
+      lagna,
+      moonRashi,
+      dasha,
+      chart: astroContext,
+    });
+    const careerHomamName = resolvedCareer.primaryHomam.name.split(' (')[0];
+    const careerHomamTe = resolvedCareer.primaryHomam.teluguName || careerHomamName;
+    const careerHomamHi = resolvedCareer.primaryHomam.hindiName || careerHomamName;
+    const careerMantra = resolvedCareer.primaryMantra.transliteration || 'Om Gam Ganapataye Namaha';
+    const remedy = extractPrescribedRemedy(userText || '', `${careerHomamName} ${userText || ''}`, astroContext);
     if (isTelugu) {
       return {
-        text: `${name} గారూ, మీ దశమ స్థానం (కర్మ భావం) లో అనుకూలమైన గ్రహ దృష్టి ఉంది. ఉద్యోగంలో ఆటంకాలు తొలగి ప్రమోషన్ రావడానికి మహా గణపతి హోమం నిర్వహించడం మరియు ఓం గం గణపతయే నమః జపించడం అత్యంత శ్రేయస్కరం.`,
+        text: `${name} గారూ, మీ ${lagna} లగ్నం మరియు ప్రస్తుత ${dasha} దశ ఆధారంగా దశమ స్థానం (కర్మ భావం) పరిశీలించబడింది. ఉద్యోగ పురోగతి కొరకు ${careerHomamTe} నిర్వహించడం మరియు "${careerMantra}" జపించడం అత్యంత శ్రేయస్కరం.`,
         remedy,
       };
     }
     if (isHindi) {
       return {
-        text: `${name} जी, आपकी कुंडली में दशम कर्म भाव मजबूत स्थिति में है। कार्यक्षेत्र में आ रही बाधाओं को दूर करने हेतु महागणपति होम तथा "ॐ गं गणपतये नमः" मंत्र का नित्य 108 बार जाप करें।`,
+        text: `${name} जी, आपकी ${lagna} लग्न और वर्तमान ${dasha} के अनुसार दशम कर्म भाव का आकलन किया गया है। कार्यक्षेत्र में उन्नति हेतु ${careerHomamHi} तथा "${careerMantra}" मंत्र का जाप श्रेष्ठ रहेगा।`,
         remedy,
       };
     }
     return {
-      text: `${name}, your 10th house of Profession is favorably positioned. Performing the Maha Ganapathi Homam and chanting "Om Gam Ganapataye Namaha" will clear workplace hurdles and accelerate career growth.`,
+      text: `${name}, based on your ${lagna} Lagna and active ${dasha}, performing the ${careerHomamName} and chanting "${careerMantra}" aligns your 10th house of Career for steady advancement.`,
       remedy,
     };
   }
@@ -902,7 +915,7 @@ export async function POST(req: Request) {
       chartSummary: '',
       planetaryPlacements: '',
     };
-    let sessionLanguage = reqLanguage || 'Telugu';
+    let sessionLanguage = reqLanguage || 'English';
 
     try {
       const sessionDoc = await adminDb.collection('ai_consultations').doc(sessionId).get();
@@ -1007,9 +1020,59 @@ export async function POST(req: Request) {
       }
     }
 
-    // 4. Try OpenAI for Natural Conversational Styling (if credits and key available)
+    // 4. Unified Astrology Pipeline (Guarantees Chatbot & Voice Call give identical chart answers)
     let replyText = '';
-    if (openaiApiKey) {
+    let dynamicRemedy: PrescribedRemedyInfo | undefined;
+
+    if (!isInitial && userMessage && userMessage.trim().length > 0) {
+      const unifiedMessages = [
+        ...(Array.isArray(conversationHistory) ? conversationHistory.slice(-10) : [])
+          .filter((msg: any) => msg && msg.content && (msg.role === 'user' || msg.role === 'assistant'))
+          .map((msg: any) => ({ role: msg.role, content: String(msg.content) })),
+      ];
+      if (unifiedMessages.length === 0 || unifiedMessages[unifiedMessages.length - 1].content.trim() !== userMessage.trim()) {
+        unifiedMessages.push({ role: 'user', content: userMessage.trim() });
+      }
+
+      const unifiedResult = await runUnifiedAiConsultation({
+        messages: unifiedMessages,
+        language: reqLanguage || sessionLanguage,
+        astrologerId: astrologer.id,
+        persona: astrologer.name,
+        birthInfo: {
+          name: birthDetails.name || 'Devotee',
+          gender: birthDetails.gender || 'Male',
+          dob: birthDetails.dob,
+          tob: birthDetails.time,
+          pob: birthDetails.place,
+          lat: birthDetails.lat,
+          lon: birthDetails.lon,
+        },
+        channel: 'voice',
+        isInterrupted: Boolean(detectedInterruption),
+      });
+
+      replyText = String(unifiedResult.replyContent || '')
+        .replace(/\*\*(.*?)\*\*/g, '$1')
+        .replace(/\*(.*?)\*/g, '$1')
+        .replace(/#/g, '')
+        .trim();
+
+      if (unifiedResult.chart) {
+        astroContext = {
+          ...astroContext,
+          lagna: unifiedResult.chart.ascendant,
+          moonRashi: unifiedResult.chart.moonSign,
+          nakshatra: unifiedResult.chart.nakshatra,
+          sunSign: unifiedResult.chart.sunSign,
+          currentDasha: `${unifiedResult.chart.dasha.currentMahadasha} - ${unifiedResult.chart.dasha.currentAntardasha}`,
+          ishtaDevata: unifiedResult.chart.ishtaDevata,
+        };
+      }
+      if (unifiedResult.astrologer?.name) {
+        astrologer.name = unifiedResult.astrologer.name;
+      }
+    } else if (openaiApiKey) {
       try {
         const currentYear = new Date().getFullYear();
         const currentDateStr = new Date().toLocaleDateString('en-US', {
@@ -1018,92 +1081,41 @@ export async function POST(req: Request) {
           day: 'numeric',
         });
 
-        const systemPrompt = `You are ${astrologer.name}, a revered, authentic Vedic Astrologer (${astrologer.primaryDiscipline}) with 25+ years of Vedic wisdom on AstroParihar.
-Devotee Profile:
-- Name: ${birthDetails.name || 'Devotee'}
-- Lagna (Ascendant): ${astroContext.lagna}
-- Moon Rashi (Chandra Sign): ${astroContext.moonRashi}
-- Nakshatra: ${astroContext.nakshatra}
-- Active Vimshottari Dasha: ${astroContext.currentDasha}
-- Primary Concern: ${birthDetails.primaryConcern || 'Life Guidance'}
-${astroContext.chartSummary ? `\nAstronomical Ground Truth (Verified Sidereal Birth Chart Placements):\n${astroContext.chartSummary}` : ''}
-${astroContext.planetaryPlacements ? `\nPlanetary Positions by House:\n${astroContext.planetaryPlacements}` : ''}
+        const systemPrompt = `You are ${astrologer.name}, a revered Vedic Astrologer (${astrologer.primaryDiscipline}) on AstroParihar.
+Devotee: ${birthDetails.name || 'Devotee'} | Concern: ${birthDetails.primaryConcern || 'Life Guidance'}.
+Language: Speak ONLY in ${sessionLanguage}. Greet the devotee warmly in 2 concise spoken sentences without markdown characters (*, #, -). Date: ${currentDateStr} (${currentYear}).`;
 
-Real-Time Calendar Anchor:
-- Current Date: ${currentDateStr} (Year: ${currentYear})
-- The current year is strictly ${currentYear}. You are living and consulting in ${currentYear}.
-
-Language Instruction:
-You MUST speak ONLY in ${sessionLanguage}.
-- If Telugu: Speak in pure, respectful spoken Telugu script.
-- If Tamil: Speak in pure Tamil script.
-- If Hindi: Speak in pure Hindi script.
-- If English: Warm, serene, traditional Indian Vedic astrology tone.
-
-Spoken Call Style & Number Rules:
-- Keep your answers concise, direct, and conversational (2 to 4 spoken sentences).
-- Base your insights strictly on their verified Ascendant (${astroContext.lagna}) and active Dasha (${astroContext.currentDasha}).
-- Give immediate Vedic astrological insights, auspicious time windows, and 1 actionable remedy matching AstroParihar canonical guidelines.
-- Finish every explanation completely to the end. Never stop mid-sentence.
-- Do not use markdown bullet points, stars (*), hyphens (-), or hashes (#). Keep it pure natural speech suitable for voice conversation.
-${detectedInterruption ? `\n- Devotee interrupted to ask: "${userMessage}". Answer their redirect immediately without restarting greetings.` : ''}
-
-${ASTROPARIHAR_UNIFIED_REMEDY_DIRECTIVES}`;
-
-        const messagesPayload: any[] = [{ role: 'system', content: systemPrompt }];
-
-        if (conversationHistory && conversationHistory.length > 0) {
-          const recentHistory = conversationHistory.slice(-6);
-          recentHistory.forEach((msg: any) => {
-            if (msg.content && (msg.role === 'user' || msg.role === 'assistant')) {
-              messagesPayload.push({
-                role: msg.role,
-                content: msg.content,
-              });
-            }
-          });
-        }
-
-        if (isInitial && (!userMessage || userMessage.trim() === '')) {
-          messagesPayload.push({
-            role: 'user',
-            content: `Initiate the call with a warm welcome greeting to ${birthDetails.name || 'Devotee'} in ${sessionLanguage}, stating your readiness to guide their ${birthDetails.primaryConcern || 'life guidance'}.`,
-          });
-        } else if (userMessage) {
-          messagesPayload.push({
-            role: 'user',
-            content: userMessage,
-          });
-        }
-
-        let chatRes = await fetchWithOpenAIFallback(
+        const chatRes = await fetchWithOpenAIFallback(
           'https://api.openai.com/v1/chat/completions',
           {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              model: 'gpt-4o-mini',
-              messages: messagesPayload,
-              temperature: 0.7,
-              max_tokens: 600,
+              model: 'gpt-4o',
+              messages: [
+                { role: 'system', content: systemPrompt },
+                {
+                  role: 'user',
+                  content: `Initiate the call with a warm welcome greeting to ${birthDetails.name || 'Devotee'} in ${sessionLanguage}, stating your readiness to guide their ${birthDetails.primaryConcern || 'life guidance'}.`,
+                },
+              ],
+              temperature: 0.2,
+              seed: 42,
+              max_tokens: 300,
             }),
           },
           openaiApiKey
         );
-
         if (chatRes.ok) {
           const chatData = await chatRes.json();
           replyText = chatData.choices?.[0]?.message?.content?.trim() || '';
         }
       } catch (aiErr) {
-        console.warn('OpenAI completion warning:', aiErr);
+        console.warn('OpenAI greeting warning:', aiErr);
       }
     }
 
-    // 5. Dynamic Native Vedic Engine (if OpenAI was unavailable)
-    let dynamicRemedy: PrescribedRemedyInfo | undefined;
+    // 5. Fallback Greeting if OpenAI unavailable
     if (!replyText) {
       const dynamicResult = generateDynamicVedicReply(
         userMessage,

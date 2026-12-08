@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -81,7 +81,7 @@ interface ChatMessage {
 const DEFAULT_RECOMMENDATIONS = [
   '🕉️ Mantra: What daily Vedic mantra & Japa protocol should I chant for planetary peace?',
   '⬡ Yantra: Which energized Yantra should I install at home to remove doshas & attract prosperity?',
-  '🔥 Homa: Which sacred Vedic Homa (Navagraha/Ganapathi/Chandi) is recommended for my chart?',
+  '🔥 Homa: Which sacred Vedic Homa is specifically suited for my chart & planetary doshas?',
   '🪔 Ishta Devata: Who is my Ishta Devata & Kuladevata, and which temple pariharam should I visit?',
   '💎 Gemstone: Which lucky Ratna (gemstone) and metal should I wear according to my Kundli?',
   '📿 Rudraksha: Which Mukhi Rudraksha is most auspicious for my nakshatra, health & mind?',
@@ -143,7 +143,7 @@ const QUICK_PROMPTS_BY_LANG: Record<string, string[]> = {
   English: [
     '🕉️ Mantra: What daily Vedic mantra & Japa protocol should I chant for planetary peace?',
     '⬡ Yantra: Which energized Yantra should I install at home to remove doshas & attract prosperity?',
-    '🔥 Homa: Which sacred Vedic Homa (Navagraha/Ganapathi/Chandi) is recommended for my chart?',
+    '🔥 Homa: Which sacred Vedic Homa is specifically suited for my chart & planetary doshas?',
     '🪔 Ishta Devata: Who is my Ishta Devata & Kuladevata, and which temple pariharam should I visit?',
     '💎 Gemstone: Which lucky Ratna (gemstone) and metal should I wear according to my Kundli?',
     '📿 Rudraksha: Which Mukhi Rudraksha is most auspicious for my nakshatra, health & mind?',
@@ -479,6 +479,71 @@ export default function AIChatSidebar() {
   const [langDropdownOpen, setLangDropdownOpen] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
+  const activeTtsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsFetchAbortRef = useRef<AbortController | null>(null);
+  const ttsSeqRef = useRef(0);
+  const isOpenRef = useRef(false);
+
+  const stopAllChatSpeech = useCallback(() => {
+    ttsSeqRef.current += 1;
+    if (ttsFetchAbortRef.current) {
+      try {
+        ttsFetchAbortRef.current.abort();
+      } catch {}
+      ttsFetchAbortRef.current = null;
+    }
+    if (activeTtsAudioRef.current) {
+      try {
+        activeTtsAudioRef.current.onended = null;
+        activeTtsAudioRef.current.onerror = null;
+        activeTtsAudioRef.current.pause();
+        activeTtsAudioRef.current.removeAttribute?.('src');
+        activeTtsAudioRef.current.src = '';
+        activeTtsAudioRef.current.load?.();
+      } catch {}
+      activeTtsAudioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+    setIsSpeaking(false);
+  }, []);
+
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+    if (!isOpen) {
+      stopAllChatSpeech();
+    }
+  }, [isOpen, stopAllChatSpeech]);
+
+  useEffect(() => {
+    const handleVisibilityOrHide = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        stopAllChatSpeech();
+      }
+    };
+    const handlePageHide = () => {
+      stopAllChatSpeech();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', handlePageHide);
+    }
+    return () => {
+      isOpenRef.current = false;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', handlePageHide);
+      }
+      stopAllChatSpeech();
+    };
+  }, [stopAllChatSpeech]);
 
   // Dynamic Astrologer Session Profile (changes per new session)
   const [sessionAstrologer, setSessionAstrologer] = useState<AstrologerSessionProfile>(ASTROLOGER_AVATAR_POOL[0]);
@@ -1007,6 +1072,7 @@ export default function AIChatSidebar() {
   };
 
   const executeClearChat = () => {
+    stopAllChatSpeech();
     // Dynamically pick a different astrologer for the new chat session
     const remaining = ASTROLOGER_AVATAR_POOL.filter((a) => a.id !== sessionAstrologer.id);
     const nextAstro = remaining[Math.floor(Math.random() * remaining.length)] || ASTROLOGER_AVATAR_POOL[0];
@@ -1036,25 +1102,16 @@ export default function AIChatSidebar() {
     handleSendMessage(questionText);
   };
 
-  const activeTtsAudioRef = useRef<HTMLAudioElement | null>(null);
-
   const speakText = async (text: string) => {
     if (typeof window === 'undefined') return;
 
     if (isSpeaking) {
-      if (activeTtsAudioRef.current) {
-        try {
-          activeTtsAudioRef.current.pause();
-          activeTtsAudioRef.current.src = '';
-        } catch {}
-        activeTtsAudioRef.current = null;
-      }
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-      setIsSpeaking(false);
+      stopAllChatSpeech();
       return;
     }
+
+    stopAllChatSpeech();
+    if (!isOpenRef.current) return;
 
     const cleanText = text
       .replace(/\*\*(.*?)\*\*/g, '$1')
@@ -1064,6 +1121,9 @@ export default function AIChatSidebar() {
       .trim();
     if (!cleanText) return;
 
+    const mySeq = ++ttsSeqRef.current;
+    const controller = new AbortController();
+    ttsFetchAbortRef.current = controller;
     setIsSpeaking(true);
 
     try {
@@ -1079,32 +1139,65 @@ export default function AIChatSidebar() {
           voiceId: activeAstrologer?.voiceId,
           format: 'json',
         }),
+        signal: controller.signal,
       });
+      if (ttsFetchAbortRef.current === controller) ttsFetchAbortRef.current = null;
+      if (!isOpenRef.current || ttsSeqRef.current !== mySeq) {
+        setIsSpeaking(false);
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
+        if (!isOpenRef.current || ttsSeqRef.current !== mySeq) {
+          setIsSpeaking(false);
+          return;
+        }
         if (data?.audioBase64) {
           const audio = new Audio(`data:audio/mpeg;base64,${data.audioBase64}`);
           activeTtsAudioRef.current = audio;
           audio.onended = () => {
-            activeTtsAudioRef.current = null;
-            setIsSpeaking(false);
+            if (activeTtsAudioRef.current === audio) activeTtsAudioRef.current = null;
+            if (ttsSeqRef.current === mySeq) setIsSpeaking(false);
           };
           audio.onerror = () => {
-            activeTtsAudioRef.current = null;
-            setIsSpeaking(false);
+            if (activeTtsAudioRef.current === audio) activeTtsAudioRef.current = null;
+            if (ttsSeqRef.current === mySeq) setIsSpeaking(false);
           };
           await audio.play();
+          if (!isOpenRef.current || ttsSeqRef.current !== mySeq) {
+            try {
+              audio.pause();
+              audio.src = '';
+            } catch {}
+            if (activeTtsAudioRef.current === audio) activeTtsAudioRef.current = null;
+            setIsSpeaking(false);
+          }
           return;
         }
       }
-    } catch {}
+    } catch (e: any) {
+      if (ttsFetchAbortRef.current === controller) ttsFetchAbortRef.current = null;
+      if (e?.name === 'AbortError') {
+        setIsSpeaking(false);
+        return;
+      }
+    }
+
+    if (!isOpenRef.current || ttsSeqRef.current !== mySeq) {
+      setIsSpeaking(false);
+      return;
+    }
 
     if ('speechSynthesis' in window) {
       const utterance = new SpeechSynthesisUtterance(cleanText);
       utterance.rate = 0.96;
       utterance.pitch = 1.0;
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
+      utterance.onend = () => {
+        if (ttsSeqRef.current === mySeq) setIsSpeaking(false);
+      };
+      utterance.onerror = () => {
+        if (ttsSeqRef.current === mySeq) setIsSpeaking(false);
+      };
       window.speechSynthesis.speak(utterance);
     } else {
       setIsSpeaking(false);

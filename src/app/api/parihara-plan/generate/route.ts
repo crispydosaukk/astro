@@ -105,11 +105,17 @@ export async function POST(req: NextRequest) {
       planet: cgPrimary?.planet || birthChart?.dasha?.currentMahadasha,
       dasha: birthChart ? `${birthChart.dasha.currentMahadasha} - ${birthChart.dasha.currentAntardasha}` : 'Jupiter Mahadasha',
       name: name || 'Devotee',
+      chart: birthChart,
     });
 
     const protocol48 = generate48DayRemedyProtocol({
       domain: primaryConcern,
       concern: primaryConcern,
+      planet: cgPrimary?.planet || birthChart?.dasha?.currentMahadasha,
+      lagna: birthChart?.ascendant,
+      moonRashi: birthChart?.moonSign,
+      dasha: birthChart ? `${birthChart.dasha.currentMahadasha} - ${birthChart.dasha.currentAntardasha}` : undefined,
+      chart: birthChart,
     });
 
     const ishtaDeity = birthChart?.ishtaDevata?.deityName || 'Bhagavan Shiva / Sri Mahavishnu';

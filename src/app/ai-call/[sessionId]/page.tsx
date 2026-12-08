@@ -79,6 +79,9 @@ export default function AICallRoomPage() {
   const isAiSpeakingRef = useRef<boolean>(false);
   const isSpeakerMutedRef = useRef<boolean>(false);
   const isGeneratingReplyRef = useRef<boolean>(false);
+  const isUnmountedOrEndedRef = useRef<boolean>(false);
+  const audioSessionEpochRef = useRef<number>(0);
+  const voiceFetchAbortRef = useRef<AbortController | null>(null);
   const handleSendMessageRef = useRef<((textToSend?: string, wasInterrupted?: boolean) => void) | null>(null);
 
   // Keep refs in sync
@@ -137,45 +140,83 @@ export default function AICallRoomPage() {
     return `Namaste! I am ${astrologerName}. Looking at your Vedic birth chart, what would you like to explore today — career, marriage, finances, or planetary remedies?`;
   }, []);
 
-  // Clean unmount helper
-  useEffect(() => {
-    return () => {
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      if (speechKeepAliveRef.current) {
-        clearInterval(speechKeepAliveRef.current);
-        speechKeepAliveRef.current = null;
-      }
-      activeUtteranceRef.current = null;
-      if (activeAudioInstanceRef.current) {
-        try {
-          activeAudioInstanceRef.current.pause();
-          activeAudioInstanceRef.current.src = '';
-        } catch (e) {}
-      }
-      if (activeSourceNodeRef.current) {
-        try {
-          activeSourceNodeRef.current.stop();
-          activeSourceNodeRef.current.disconnect();
-        } catch (e) {}
-        activeSourceNodeRef.current = null;
-      }
-      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-        try {
-          audioContextRef.current.close();
-        } catch (e) {}
-        audioContextRef.current = null;
-      }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  const stopAllCallAudio = useCallback((closeContext = false) => {
+    audioSessionEpochRef.current += 1;
+    if (voiceFetchAbortRef.current) {
+      try {
+        voiceFetchAbortRef.current.abort();
+      } catch (e) {}
+      voiceFetchAbortRef.current = null;
+    }
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (speechKeepAliveRef.current) {
+      clearInterval(speechKeepAliveRef.current);
+      speechKeepAliveRef.current = null;
+    }
+    activeUtteranceRef.current = null;
+    if (activeAudioInstanceRef.current) {
+      try {
+        activeAudioInstanceRef.current.onended = null;
+        activeAudioInstanceRef.current.onerror = null;
+        activeAudioInstanceRef.current.pause();
+        activeAudioInstanceRef.current.removeAttribute?.('src');
+        activeAudioInstanceRef.current.src = '';
+        activeAudioInstanceRef.current.load?.();
+      } catch (e) {}
+      activeAudioInstanceRef.current = null;
+    }
+    if (activeSourceNodeRef.current) {
+      try {
+        activeSourceNodeRef.current.onended = null;
+        activeSourceNodeRef.current.stop();
+        activeSourceNodeRef.current.disconnect();
+      } catch (e) {}
+      activeSourceNodeRef.current = null;
+    }
+    if (closeContext && audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      try {
+        audioContextRef.current.close();
+      } catch (e) {}
+      audioContextRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
         window.speechSynthesis.cancel();
-      }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-          recognitionRef.current.stop();
-        } catch (e) {}
-      }
-    };
+      } catch (e) {}
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+        recognitionRef.current.stop();
+      } catch (e) {}
+    }
+    setIsAiSpeaking(false);
+    isAiSpeakingRef.current = false;
   }, []);
+
+  // Clean unmount and page-close helper
+  useEffect(() => {
+    isUnmountedOrEndedRef.current = false;
+    const handlePageHide = () => {
+      isUnmountedOrEndedRef.current = true;
+      stopAllCallAudio(true);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', handlePageHide);
+      window.addEventListener('beforeunload', handlePageHide);
+    }
+    return () => {
+      isUnmountedOrEndedRef.current = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', handlePageHide);
+        window.removeEventListener('beforeunload', handlePageHide);
+      }
+      stopAllCallAudio(true);
+    };
+  }, [stopAllCallAudio]);
 
   // 1. Fetch Consultation Session on Mount & Set Initial Greeting
   useEffect(() => {
@@ -279,7 +320,7 @@ export default function AICallRoomPage() {
   // Web Speech Synthesis (Client-side speaker fallback - reads ALL sentences sequentially till the end)
   const speakNativeWebSpeech = useCallback(
     (text: string) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window) || isSpeakerMutedRef.current) return;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || isSpeakerMutedRef.current || isUnmountedOrEndedRef.current) return;
 
       // If server-synthesized audio is currently playing, NEVER play browser speech to prevent dual voice
       if (
@@ -288,6 +329,8 @@ export default function AICallRoomPage() {
       ) {
         return;
       }
+
+      const speechEpoch = audioSessionEpochRef.current;
 
       try {
         window.speechSynthesis.cancel();
@@ -302,7 +345,12 @@ export default function AICallRoomPage() {
         let currentIndex = 0;
 
         const speakSentence = () => {
-          if (currentIndex >= sentences.length) {
+          if (
+            isUnmountedOrEndedRef.current ||
+            isSpeakerMutedRef.current ||
+            audioSessionEpochRef.current !== speechEpoch ||
+            currentIndex >= sentences.length
+          ) {
             setIsAiSpeaking(false);
             isAiSpeakingRef.current = false;
             activeUtteranceRef.current = null;
@@ -387,13 +435,28 @@ export default function AICallRoomPage() {
           activeUtteranceRef.current = utterance;
 
           utterance.onstart = () => {
+            if (isUnmountedOrEndedRef.current || isSpeakerMutedRef.current || audioSessionEpochRef.current !== speechEpoch) {
+              window.speechSynthesis.cancel();
+              return;
+            }
             setIsAiSpeaking(true);
             isAiSpeakingRef.current = true;
           };
           utterance.onend = () => {
+            if (isUnmountedOrEndedRef.current || isSpeakerMutedRef.current || audioSessionEpochRef.current !== speechEpoch) return;
             speakSentence();
           };
-          utterance.onerror = () => {
+          utterance.onerror = (ev: any) => {
+            const errType = String(ev?.error || '').toLowerCase();
+            if (
+              errType === 'canceled' ||
+              errType === 'interrupted' ||
+              isUnmountedOrEndedRef.current ||
+              isSpeakerMutedRef.current ||
+              audioSessionEpochRef.current !== speechEpoch
+            ) {
+              return;
+            }
             speakSentence();
           };
 
@@ -432,7 +495,8 @@ export default function AICallRoomPage() {
   // so NEVER apply pitch-shift distortion to it; only apply DSP pitch-shift if legacy Google fallback is returned.
   const playAudioFromBase64 = useCallback(
     (base64String: string, fallbackText: string, voiceProvider?: string) => {
-      if (isSpeakerMutedRef.current) return;
+      if (isSpeakerMutedRef.current || isUnmountedOrEndedRef.current) return;
+      const playEpoch = audioSessionEpochRef.current;
       try {
         // ALWAYS cancel and silence any pending browser SpeechSynthesis
         if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -493,7 +557,13 @@ export default function AICallRoomPage() {
             }
 
             audioCtx.decodeAudioData(bytes.buffer.slice(0)).then((decodedBuffer) => {
-              if (isSpeakerMutedRef.current) return;
+              if (
+                isUnmountedOrEndedRef.current ||
+                isSpeakerMutedRef.current ||
+                audioSessionEpochRef.current !== playEpoch
+              ) {
+                return;
+              }
 
               const source = audioCtx.createBufferSource();
               source.buffer = decodedBuffer;
@@ -567,6 +637,8 @@ export default function AICallRoomPage() {
 
   // Fallback Standard HTML5 Audio Player
   const playStandardHtml5Audio = useCallback((base64String: string) => {
+    if (isSpeakerMutedRef.current || isUnmountedOrEndedRef.current) return;
+    const playEpoch = audioSessionEpochRef.current;
     try {
       const audioUrl = `data:audio/mp3;base64,${base64String}`;
       const sound = new Audio(audioUrl);
@@ -576,6 +648,20 @@ export default function AICallRoomPage() {
       if (playPromise !== undefined) {
         playPromise
           .then(() => {
+            if (
+              isUnmountedOrEndedRef.current ||
+              isSpeakerMutedRef.current ||
+              audioSessionEpochRef.current !== playEpoch
+            ) {
+              try {
+                sound.pause();
+                sound.src = '';
+              } catch (e) {}
+              if (activeAudioInstanceRef.current === sound) activeAudioInstanceRef.current = null;
+              setIsAiSpeaking(false);
+              isAiSpeakingRef.current = false;
+              return;
+            }
             setIsAiSpeaking(true);
             isAiSpeakingRef.current = true;
             if (recognitionRef.current) {
@@ -606,11 +692,15 @@ export default function AICallRoomPage() {
   // 2. AI Voice / Speech Exchange Handler
   const triggerAiVoiceExchange = useCallback(
     async (userText: string, historyOverride: any[], wasInterrupted = false) => {
-      if (isGeneratingReplyRef.current) return;
+      if (isGeneratingReplyRef.current || isUnmountedOrEndedRef.current) return;
+      const exchangeEpoch = audioSessionEpochRef.current;
       isGeneratingReplyRef.current = true;
       setIsGeneratingReply(true);
       setIsListening(false);
       setLiveTranscriptPreview('');
+
+      const controller = new AbortController();
+      voiceFetchAbortRef.current = controller;
 
       try {
         const res = await fetch('/api/ai-consultation/voice-session', {
@@ -624,9 +714,14 @@ export default function AICallRoomPage() {
             isInitial: false,
             isInterrupted: wasInterrupted,
           }),
+          signal: controller.signal,
         });
+        if (voiceFetchAbortRef.current === controller) voiceFetchAbortRef.current = null;
 
         const data = await res.json();
+        if (isUnmountedOrEndedRef.current || audioSessionEpochRef.current !== exchangeEpoch) {
+          return;
+        }
 
         if (data.prescribedRemedy) {
           lastPrescribedRemedyRef.current = data.prescribedRemedy;
@@ -646,17 +741,26 @@ export default function AICallRoomPage() {
             return [...prev, aiMsg];
           });
 
-          if (data.audioBase64 && !isSpeakerMutedRef.current) {
-            playAudioFromBase64(data.audioBase64, data.replyText, data.voiceProvider);
-          } else {
-            speakNativeWebSpeech(data.replyText);
+          if (!isUnmountedOrEndedRef.current && audioSessionEpochRef.current === exchangeEpoch && !isSpeakerMutedRef.current) {
+            if (data.audioBase64) {
+              playAudioFromBase64(data.audioBase64, data.replyText, data.voiceProvider);
+            } else {
+              speakNativeWebSpeech(data.replyText);
+            }
           }
         }
-      } catch (err) {
-        console.error('Voice exchange error:', err);
-        toast.error('Could not connect to AI Astrologer. Please try again.');
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error('Voice exchange error:', err);
+          if (!isUnmountedOrEndedRef.current) {
+            toast.error('Could not connect to AI Astrologer. Please try again.');
+          }
+        }
       } finally {
-        setIsGeneratingReply(false);
+        if (voiceFetchAbortRef.current === controller) voiceFetchAbortRef.current = null;
+        if (!isUnmountedOrEndedRef.current) {
+          setIsGeneratingReply(false);
+        }
         isGeneratingReplyRef.current = false;
       }
     },
@@ -930,40 +1034,11 @@ export default function AICallRoomPage() {
   // 6. End Call & Redirect
   const handleEndCall = async (dueToLowBalance = false) => {
     if (isEndingCall) return;
+    isUnmountedOrEndedRef.current = true;
     setIsEndingCall(true);
     setCallActive(false);
-    setIsAiSpeaking(false);
     setIsListening(false);
-
-    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.abort();
-        recognitionRef.current.stop();
-      } catch (e) {}
-    }
-
-    if (activeAudioInstanceRef.current) {
-      try {
-        activeAudioInstanceRef.current.pause();
-        activeAudioInstanceRef.current.src = '';
-      } catch (e) {}
-    }
-
-    if (activeSourceNodeRef.current) {
-      try {
-        activeSourceNodeRef.current.stop();
-        activeSourceNodeRef.current.disconnect();
-      } catch (e) {}
-      activeSourceNodeRef.current = null;
-    }
-
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch (e) {}
-    }
+    stopAllCallAudio(true);
 
     const roundedMins = Math.ceil(Math.max(durationSeconds, 60) / 60);
     const calculatedAmount = (session?.pricePerMin || (session?.currency === 'USD' ? 0.15 : 7)) * roundedMins;
@@ -1401,22 +1476,7 @@ export default function AICallRoomPage() {
             setIsSpeakerMuted(newMuteState);
             isSpeakerMutedRef.current = newMuteState;
             if (newMuteState) {
-              if (activeAudioInstanceRef.current) {
-                try {
-                  activeAudioInstanceRef.current.pause();
-                } catch (e) {}
-              }
-              if (activeSourceNodeRef.current) {
-                try {
-                  activeSourceNodeRef.current.stop();
-                  activeSourceNodeRef.current.disconnect();
-                } catch (e) {}
-                activeSourceNodeRef.current = null;
-              }
-              if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                window.speechSynthesis.cancel();
-              }
-              setIsAiSpeaking(false);
+              stopAllCallAudio(false);
             }
           }}
           className={`p-4 rounded-full transition-all duration-200 shadow-xl cursor-pointer ${

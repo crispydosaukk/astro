@@ -45,6 +45,7 @@ export default function CallPage() {
   const { user, userData, loading } = useUserData();
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
+  const zpRef = useRef<any>(null);
   const [initFailed, setInitFailed] = useState(false);
   const [durationLimit, setDurationLimit] = useState<number | null>(null);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
@@ -73,6 +74,9 @@ export default function CallPage() {
           docData.status === 'declined'
         ) {
           console.log('Consultation status changed to ended in database.');
+          try {
+            (window as any).__apStopCallAudio?.();
+          } catch {}
           if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
             (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
             return;
@@ -90,18 +94,51 @@ export default function CallPage() {
 
   useEffect(() => {
     let zp: any = null;
+    let isCancelled = false;
+
+    const destroyCallMedia = () => {
+      try {
+        if (zpRef.current) {
+          zpRef.current.destroy();
+          zpRef.current = null;
+        }
+      } catch {}
+      try {
+        if (zp) {
+          zp.destroy();
+          zp = null;
+        }
+      } catch {}
+      try {
+        document.querySelectorAll('audio, video').forEach((el: any) => {
+          el.pause?.();
+          if (el.srcObject && typeof el.srcObject.getTracks === 'function') {
+            el.srcObject.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+          }
+          el.srcObject = null;
+        });
+      } catch {}
+    };
+
+    if (typeof window !== 'undefined') {
+      (window as any).__apStopCallAudio = destroyCallMedia;
+      window.addEventListener('pagehide', destroyCallMedia);
+      window.addEventListener('beforeunload', destroyCallMedia);
+    }
 
     const initZego = async () => {
       // In mobile WebView embed mode (?embed=1), caller/astrologer identity comes via params without Firebase web login
-      if ((!user && !isEmbedMode) || !containerRef.current || !roomID) return;
+      if ((!user && !isEmbedMode) || !containerRef.current || !roomID || isCancelled) return;
 
       try {
         // Dynamically import Zego to avoid SSR issues
         const { ZegoUIKitPrebuilt } = await import('@zegocloud/zego-uikit-prebuilt');
+        if (isCancelled) return;
 
         // Fetch consultation to get duration and customer ID
         const q = query(collection(db, 'consultations'), where('roomID', '==', roomID));
         const querySnapshot = await getDocs(q);
+        if (isCancelled) return;
 
         let fetchedDuration = paramDuration > 0 ? paramDuration : 5; // default 5 mins
         let consultationId: string | null = null;
@@ -149,6 +186,7 @@ export default function CallPage() {
 
         // Fetch dynamic platform settings for ZegoCloud credentials if env vars are missing
         const dbSettings = await getSettings();
+        if (isCancelled || !containerRef.current) return;
         const rawAppId = process.env.NEXT_PUBLIC_ZEGOCLOUD_APP_ID || dbSettings?.zegoAppId;
         const serverSecret =
           process.env.NEXT_PUBLIC_ZEGOCLOUD_SERVER_SECRET || dbSettings?.zegoServerSecret;
@@ -182,7 +220,9 @@ export default function CallPage() {
         );
 
         // Create instance object from kit token
+        if (isCancelled || !containerRef.current) return;
         zp = ZegoUIKitPrebuilt.create(kitToken);
+        zpRef.current = zp;
 
         const isAstrologer =
           paramRole === 'astrologer' ||
@@ -219,6 +259,15 @@ export default function CallPage() {
             }
           },
           onLeaveRoom: async () => {
+            try {
+              document.querySelectorAll('audio, video').forEach((el: any) => {
+                el.pause?.();
+                if (el.srcObject && typeof el.srcObject.getTracks === 'function') {
+                  el.srcObject.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+                }
+                el.srcObject = null;
+              });
+            } catch {}
             try {
               // Find the consultation record by roomID and mark it as completed
               const q = query(collection(db, 'consultations'), where('roomID', '==', roomID));
@@ -257,9 +306,15 @@ export default function CallPage() {
     }
 
     return () => {
-      if (zp) {
-        zp.destroy();
+      isCancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', destroyCallMedia);
+        window.removeEventListener('beforeunload', destroyCallMedia);
+        if ((window as any).__apStopCallAudio === destroyCallMedia) {
+          delete (window as any).__apStopCallAudio;
+        }
       }
+      destroyCallMedia();
     };
   }, [roomID, user, userData, loading, router, isEmbedMode, paramRole, paramUid, paramName, paramType, paramDuration, useNativeBilling]);
 

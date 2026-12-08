@@ -7,9 +7,14 @@ import {
   RemediesCatalogData,
 } from '@/lib/remediesCatalogDefaults';
 import {
+  calculateBirthChartData,
+  resolveCityCoordinates,
+} from '@/lib/vedicAstrologyEngine';
+import {
   ASTROPARIHAR_HOMAMS,
   ASTROPARIHAR_MANTRAS,
   generate48DayRemedyProtocol,
+  resolveVedicRemedies,
 } from '@/lib/vedicRemediesEngine';
 import { NO_CACHE_CORS_HEADERS, stripUndefinedDeep } from '@/lib/noCacheHeaders';
 
@@ -28,8 +33,76 @@ export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
     const domain = url.searchParams.get('domain') || 'Career & Financial Growth';
+    const dob = (url.searchParams.get('dob') || '').trim();
+    const tob = (url.searchParams.get('tob') || '12:00 PM').trim();
+    const pob = (url.searchParams.get('pob') || 'New Delhi, India').trim();
+    const name = (url.searchParams.get('name') || 'Devotee').trim();
+    const gender = (url.searchParams.get('gender') || 'Male').trim();
+    const language = (url.searchParams.get('language') || 'English').trim();
 
-    const protocol = generate48DayRemedyProtocol({ domain, concern: domain });
+    let chart: ReturnType<typeof calculateBirthChartData> | null = null;
+    if (dob && !/not\s+specified|sign\s+in/i.test(dob)) {
+      try {
+        const coords = resolveCityCoordinates(pob);
+        chart = calculateBirthChartData(dob, tob, pob, coords.lat, coords.lon, name, gender);
+      } catch {}
+    }
+
+    const resolvedRemedies = resolveVedicRemedies({
+      domain,
+      concern: domain,
+      chart: chart || undefined,
+      lagna: chart?.ascendant,
+      moonRashi: chart?.moonSign,
+      dasha: chart ? `${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}` : undefined,
+      sadeSatiActive: Boolean(chart?.sadeSati?.active),
+      nakshatraLord: chart?.nakshatraLord,
+      name,
+    });
+
+    const protocol = generate48DayRemedyProtocol({
+      domain,
+      concern: domain,
+      language,
+      chart: chart || undefined,
+      lagna: chart?.ascendant,
+      moonRashi: chart?.moonSign,
+      dasha: chart ? `${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}` : undefined,
+      sadeSatiActive: Boolean(chart?.sadeSati?.active),
+      nakshatraLord: chart?.nakshatraLord,
+    });
+
+    // Order Homams so the birth-chart prescribed primary & secondary Homams come first
+    const allHomams = Object.values(ASTROPARIHAR_HOMAMS);
+    const orderedHomams = [
+      resolvedRemedies.primaryHomam,
+      resolvedRemedies.secondaryHomam,
+      ...allHomams.filter(
+        (h) => h.id !== resolvedRemedies.primaryHomam?.id && h.id !== resolvedRemedies.secondaryHomam?.id
+      ),
+    ].filter(Boolean);
+
+    const chartBasis = chart
+      ? `${chart.ascendant} Lagna · ${chart.moonSign} Rashi (${chart.nakshatra}) · ${chart.dasha.currentMahadasha} Mahadasha${chart.sadeSati?.active ? ' · Shani Sade Sati Active' : ''}`
+      : '';
+
+    const homamsMap: Record<string, any> = {};
+    for (const h of orderedHomams) {
+      const isPrimary = h.id === resolvedRemedies.primaryHomam?.id;
+      const isSecondary = h.id === resolvedRemedies.secondaryHomam?.id;
+      homamsMap[h.id] = {
+        ...h,
+        isPrescribed: isPrimary || isSecondary,
+        prescriptionTier: isPrimary ? 'primary' : isSecondary ? 'secondary' : 'general',
+        prescribedReason: chart
+          ? isPrimary
+            ? `Primary chart prescription based on ${chartBasis}`
+            : isSecondary
+            ? `Supporting planetary harmonizer for ${chart.name || name}'s chart (${chart.dasha.currentMahadasha} Dasha)`
+            : `Classical Agni Vidhi for ${h.governingPlanets || 'Planetary Balance'}`
+          : undefined,
+      };
+    }
 
     let catalog: RemediesCatalogData = DEFAULT_REMEDIES_CATALOG;
     try {
@@ -56,9 +129,19 @@ export async function GET(req: NextRequest) {
         vastuDirections: catalog.vastuDirections,
         charities: catalog.charities,
         catalog,
-        homams: ASTROPARIHAR_HOMAMS,
+        homams: homamsMap,
         mantras: ASTROPARIHAR_MANTRAS,
         protocol,
+        personalizedChart: chart
+          ? {
+              name: chart.name || name,
+              lagna: chart.ascendant,
+              moonSign: chart.moonSign,
+              nakshatra: chart.nakshatra,
+              dasha: `${chart.dasha.currentMahadasha} - ${chart.dasha.currentAntardasha}`,
+              sadeSatiActive: Boolean(chart.sadeSati?.active),
+            }
+          : null,
       },
       { headers: corsHeaders }
     );

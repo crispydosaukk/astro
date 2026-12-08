@@ -63,12 +63,17 @@ async function resolveAstrologerVoiceFromDb(
     } catch {}
   }
 
-  // 2. Fallback to static default registry
-  const fallback = DEFAULT_AI_ASTROLOGERS.find(
-    (a) =>
-      (astrologerId && a.id === astrologerId) ||
-      (astrologerName && a.name.toLowerCase() === astrologerName.toLowerCase())
-  );
+  // 2. Fallback to static default registry (supports exact id, ai-<id> alias, or exact name)
+  const normId = (astrologerId || '').trim().toLowerCase();
+  const normName = (astrologerName || '').trim().toLowerCase();
+  const fallback = DEFAULT_AI_ASTROLOGERS.find((a) => {
+    const aId = a.id.toLowerCase();
+    const aName = a.name.toLowerCase();
+    return (
+      (normId && (aId === normId || aId === `ai-${normId}` || `ai-${aId}` === normId)) ||
+      (normName && aName === normName)
+    );
+  });
   if (fallback) {
     const normalized = normalizeVoiceGenderAndId(
       fallback.voiceGender,
@@ -112,16 +117,13 @@ async function handleTtsRequest(params: {
   let effectiveVoiceId = params.voiceId || undefined;
   let effectiveName = params.astrologerName || undefined;
 
-  // Always check live Firestore profile when astrologerId is supplied (unless explicit preview override passed without astrologerId)
-  if (params.astrologerId && !params.gender) {
-    const dbVoice = await resolveAstrologerVoiceFromDb(params.astrologerId, params.astrologerName);
-    if (dbVoice.voiceGender) effectiveGender = dbVoice.voiceGender;
-    if (!effectiveVoiceId && dbVoice.voiceId) effectiveVoiceId = dbVoice.voiceId;
-    if (!effectiveName && dbVoice.name) effectiveName = dbVoice.name;
-  } else if (params.astrologerId && !effectiveVoiceId) {
+  // Always enforce canonical astrologer voice profile when astrologerId is supplied
+  // so greeting and every subsequent reply in a call use ONE consistent voice (unless admin preview overrides).
+  if (params.astrologerId) {
     const dbVoice = await resolveAstrologerVoiceFromDb(params.astrologerId, params.astrologerName);
     if (dbVoice.voiceGender) effectiveGender = dbVoice.voiceGender;
     if (dbVoice.voiceId) effectiveVoiceId = dbVoice.voiceId;
+    if (!effectiveName && dbVoice.name) effectiveName = dbVoice.name;
   }
 
   const result = await synthesizeSmoothAstrologerSpeech({
