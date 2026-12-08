@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Lock, Loader2, Bot, Wallet } from 'lucide-react';
+import { ArrowRight, Lock, Loader2, Bot, Wallet, Users, Plus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import CityLocationInput from '@/components/CityLocationInput';
 import { useRouter } from 'next/navigation';
@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { db } from '@/lib/firebase/config';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { useUserData } from '@/lib/useUserData';
+import { useBirthProfiles, formatDisplayDob, toDateInputValue, toTimeInputValue } from '@/context/BirthProfileContext';
 import { getHomepageContent } from '@/lib/cms';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { getActiveCustomerProfile, saveActiveCustomerProfile } from '@/lib/customerProfile';
@@ -45,16 +46,24 @@ export default function ServiceReportForm({
   const router = useRouter();
 
   const { user, userData, loading } = useUserData();
+  const { profiles, activeProfile, setActiveProfile, openProfileModal } = useBirthProfiles();
   const { convertPrice, currencyCode, formatPrice } = useCurrency();
 
   const [price, setPrice] = useState<number | null>(null);
   const [priceUSD, setPriceUSD] = useState<number | null>(null);
 
-  // Restore customer profile and draft form data automatically upon login
+  // Restore active birth profile immediately when selected or updated
   useEffect(() => {
+    if (activeProfile) {
+      if (activeProfile.dob) setDob(toDateInputValue(activeProfile.dob) || activeProfile.dob);
+      if (activeProfile.time) setTime(toTimeInputValue(activeProfile.time));
+      if (activeProfile.place) setPlace(activeProfile.place);
+      return;
+    }
+
     const profile = getActiveCustomerProfile(userData);
-    if (profile.dob) setDob((prev) => prev || profile.dob);
-    if (profile.tob) setTime((prev) => prev || profile.tob);
+    if (profile.dob) setDob((prev) => prev || toDateInputValue(profile.dob) || profile.dob);
+    if (profile.tob) setTime((prev) => prev || toTimeInputValue(profile.tob));
     if (profile.pob) setPlace((prev) => prev || profile.pob);
 
     try {
@@ -69,7 +78,7 @@ export default function ServiceReportForm({
     } catch (e) {
       console.error('Error loading draft form:', e);
     }
-  }, [serviceId, userData]);
+  }, [serviceId, userData, activeProfile]);
 
   const saveDraft = (newDob: string, newTime: string, newPlace: string) => {
     try {
@@ -188,6 +197,39 @@ export default function ServiceReportForm({
           <p className="text-[#6B5E55] font-medium">{subtitle}</p>
         </div>
         <div className="relative rounded-3xl border border-[#E5D9C8] bg-[#FFFDFC] p-8 sm:p-10 shadow-xl overflow-hidden text-[#292522]">
+          {profiles.length > 0 && (
+            <div className="mb-5 p-3 rounded-2xl bg-[#F8F3EA] border border-[#E5D9C8] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto">
+                <Users size={14} className="text-[#C9952B] shrink-0" />
+                {profiles.map((bp) => {
+                  const isSel = activeProfile?.id === bp.id || bp.active;
+                  return (
+                    <button
+                      key={bp.id}
+                      type="button"
+                      onClick={() => setActiveProfile(bp.id)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border flex items-center gap-1 cursor-pointer transition-all ${
+                        isSel
+                          ? 'bg-[#713B32] text-white border-[#713B32]'
+                          : 'bg-white text-[#292522] border-[#E5D9C8] hover:border-[#C9952B]'
+                      }`}
+                    >
+                      <span>{bp.emoji}</span>
+                      <span>{bp.name}</span>
+                      {bp.dob && <span className="opacity-75 text-[10px]">({formatDisplayDob(bp.dob)})</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => openProfileModal('add')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#713B32] text-white text-xs font-bold hover:bg-[#5B2E27] cursor-pointer"
+              >
+                <Plus size={12} /> Add Profile
+              </button>
+            </div>
+          )}
           <div className="space-y-5">
             <div>
               <label className="block text-sm font-bold text-[#292522] mb-2">Date of Birth</label>

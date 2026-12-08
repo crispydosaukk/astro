@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useUserData } from '@/lib/useUserData';
 import {
   Loader2,
@@ -33,6 +33,15 @@ import { toast } from 'sonner';
 
 export default function CallPage() {
   const { roomID } = useParams();
+  const searchParams = useSearchParams();
+  const isEmbedMode = searchParams.get('embed') === '1';
+  const paramRole = (searchParams.get('role') || '').toLowerCase();
+  const paramUid = searchParams.get('uid') || '';
+  const paramName = searchParams.get('name') || '';
+  const paramType = (searchParams.get('type') || '').toLowerCase();
+  const paramDuration = Number(searchParams.get('duration') || 0);
+  const useNativeBilling = searchParams.get('nativeBilling') === '1';
+
   const { user, userData, loading } = useUserData();
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -53,7 +62,7 @@ export default function CallPage() {
 
   // Real-time listener for consultation status changes (e.g. if ended by recipient)
   useEffect(() => {
-    if (!roomID || !user) return;
+    if (!roomID || (!user && !isEmbedMode)) return;
     const q = query(collection(db, 'consultations'), where('roomID', '==', roomID));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       if (!snapshot.empty) {
@@ -64,21 +73,27 @@ export default function CallPage() {
           docData.status === 'declined'
         ) {
           console.log('Consultation status changed to ended in database.');
+          if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
+            (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+            return;
+          }
           const isAstrologer =
-            window.location.href.includes('astrologer') || userData?.role === 'astrologer';
+            paramRole === 'astrologer' ||
+            window.location.href.includes('astrologer') ||
+            userData?.role === 'astrologer';
           router.push(isAstrologer ? '/astrologer-dashboard' : '/');
         }
       }
     });
     return () => unsubscribe();
-  }, [roomID, user, router, userData]);
+  }, [roomID, user, router, userData, isEmbedMode, paramRole]);
 
   useEffect(() => {
     let zp: any = null;
 
     const initZego = async () => {
-      // Remove !userData from the early return, as astrologers won't have it
-      if (!user || !containerRef.current || !roomID) return;
+      // In mobile WebView embed mode (?embed=1), caller/astrologer identity comes via params without Firebase web login
+      if ((!user && !isEmbedMode) || !containerRef.current || !roomID) return;
 
       try {
         // Dynamically import Zego to avoid SSR issues
@@ -88,20 +103,24 @@ export default function CallPage() {
         const q = query(collection(db, 'consultations'), where('roomID', '==', roomID));
         const querySnapshot = await getDocs(q);
 
-        let fetchedDuration = 5; // default 5 mins
+        let fetchedDuration = paramDuration > 0 ? paramDuration : 5; // default 5 mins
         let consultationId: string | null = null;
-        let isCustomer = false;
-        let isAudioCall = false;
+        let isCustomer = paramRole === 'customer';
+        let isAudioCall = paramType === 'call' || paramType === 'audio';
         let cId: string | null = null;
 
         if (!querySnapshot.empty) {
           const docData = querySnapshot.docs[0].data();
           consultationId = querySnapshot.docs[0].id;
-          isCustomer = user.uid === docData.customerId;
+          if (!paramRole && user?.uid) {
+            isCustomer = user.uid === docData.customerId;
+          }
           cId = docData.customerId || null;
           if (docData.duration) fetchedDuration = docData.duration;
-          if (docData.type === 'call' || docData.type === 'audio') {
+          if (docData.type === 'call' || docData.type === 'audio' || docData.type === 'voice') {
             isAudioCall = true;
+          } else if (docData.type === 'video') {
+            isAudioCall = false;
           }
 
           // If consultation has already ended, do not join
@@ -110,9 +129,15 @@ export default function CallPage() {
             docData.status === 'cancelled' ||
             docData.status === 'declined'
           ) {
+            if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
+              (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+              return;
+            }
             toast.info('This consultation call has already ended.');
             const isAstrologer =
-              window.location.href.includes('astrologer') || userData?.role === 'astrologer';
+              paramRole === 'astrologer' ||
+              window.location.href.includes('astrologer') ||
+              userData?.role === 'astrologer';
             router.push(isAstrologer ? '/astrologer-dashboard' : '/');
             return;
           }
@@ -141,11 +166,11 @@ export default function CallPage() {
 
         const appID = parseInt(rawAppId.toString());
 
-        // Add a random string to userID so you can test in multiple tabs with the same logged-in account
-        const uniqueUserID = `${user.uid}_${Math.floor(Math.random() * 10000)}`;
+        const baseUid = user?.uid || paramUid || `app_${paramRole || 'user'}`;
+        // Add a random string to userID so reconnection never triggers duplicate login kick
+        const uniqueUserID = `${baseUid}_${Math.floor(Math.random() * 10000)}`;
 
-        // Fallback for name if userData is null (e.g. for astrologers)
-        const userName = userData?.name || user.displayName || user.email || 'User';
+        const userName = paramName || userData?.name || user?.displayName || user?.email || 'User';
 
         // Generate Kit Token
         const kitToken = ZegoUIKitPrebuilt.generateKitTokenForTest(
@@ -159,9 +184,10 @@ export default function CallPage() {
         // Create instance object from kit token
         zp = ZegoUIKitPrebuilt.create(kitToken);
 
-        // Check if the user is an astrologer based on path or role (fallback to one-on-one layout)
         const isAstrologer =
-          window.location.href.includes('astrologer') || userData?.role === 'astrologer';
+          paramRole === 'astrologer' ||
+          window.location.href.includes('astrologer') ||
+          userData?.role === 'astrologer';
 
         // Join room
         zp.joinRoom({
@@ -173,14 +199,14 @@ export default function CallPage() {
           turnOnMicrophoneWhenJoining: true,
           turnOnCameraWhenJoining: !isAudioCall,
           showMyCameraToggleButton: !isAudioCall,
-          showPreJoinView: true,
+          showPreJoinView: !isEmbedMode,
           onJoinRoom: async () => {
             setIsJoined(true);
             if (fetchedDuration) {
               setTimeLeft(fetchedDuration * 60);
             }
 
-            if (isCustomer && consultationId) {
+            if (isCustomer && consultationId && !useNativeBilling) {
               try {
                 await fetch('/api/start-call-billing', {
                   method: 'POST',
@@ -207,11 +233,16 @@ export default function CallPage() {
               console.error('Failed to update consultation status:', error);
             }
 
+            if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
+              (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+              return;
+            }
+
             // Redirect after leaving
             if (isAstrologer) {
               router.push('/astrologer-dashboard');
             } else {
-              router.push('/'); // Redirect customers to home instead of user-dashboard
+              router.push('/');
             }
           },
         });
@@ -221,7 +252,7 @@ export default function CallPage() {
       }
     };
 
-    if (!loading && user) {
+    if (isEmbedMode || (!loading && user)) {
       initZego();
     }
 
@@ -230,7 +261,7 @@ export default function CallPage() {
         zp.destroy();
       }
     };
-  }, [roomID, user, userData, loading, router]);
+  }, [roomID, user, userData, loading, router, isEmbedMode, paramRole, paramUid, paramName, paramType, paramDuration, useNativeBilling]);
 
   // Fetch Customer Profile & Reports for Astrologer during active call
   const fetchCustomerData = async (cId: string) => {
@@ -306,8 +337,8 @@ export default function CallPage() {
     const billingTimer = setInterval(async () => {
       secondsElapsed += 1;
 
-      // We only deduct if it's the customer and 60 seconds have passed
-      if (isCustomerRole && activeConsultationId && secondsElapsed % 60 === 0) {
+      // We only deduct via web timer if it's the web customer (mobile handles per-minute billing natively when nativeBilling=1)
+      if (isCustomerRole && !useNativeBilling && activeConsultationId && secondsElapsed % 60 === 0) {
         try {
           const res = await fetch('/api/deduct-minute', {
             method: 'POST',
@@ -338,7 +369,7 @@ export default function CallPage() {
     };
   }, [timeLeft, isJoined, router, isCustomerRole, activeConsultationId, userData]);
 
-  if (loading) {
+  if (!isEmbedMode && loading) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center">
         <Loader2 className="animate-spin text-[#C9952B] mb-4" size={48} />
@@ -347,7 +378,7 @@ export default function CallPage() {
     );
   }
 
-  if (!user) {
+  if (!isEmbedMode && !user) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center">
         <p className="text-muted-foreground">Please log in to join the call.</p>
@@ -379,11 +410,13 @@ export default function CallPage() {
   }
 
   const isAstrologerUser =
-    window.location.href.includes('astrologer') || userData?.role === 'astrologer';
+    paramRole === 'astrologer' ||
+    window.location.href.includes('astrologer') ||
+    userData?.role === 'astrologer';
 
   return (
     <div className="h-screen w-full bg-black overflow-hidden flex flex-col relative">
-      {isJoined && (
+      {!isEmbedMode && isJoined && (
         <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[9999] bg-black/80 backdrop-blur-md px-6 py-2 rounded-full border border-white/20 shadow-xl flex items-center gap-4">
           {timeLeft !== null && (
             <div className="flex items-center gap-2">

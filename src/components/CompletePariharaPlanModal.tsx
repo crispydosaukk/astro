@@ -26,6 +26,7 @@ import {
   CircleDot,
 } from 'lucide-react';
 import { useUserData } from '@/lib/useUserData';
+import { useBirthProfiles, toDateInputValue, toTimeInputValue } from '@/context/BirthProfileContext';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { toast } from 'sonner';
 import { loadRazorpayScript } from '@/lib/razorpay';
@@ -43,6 +44,7 @@ export default function CompletePariharaPlanModal({
 }: CompletePariharaPlanModalProps) {
   const router = useRouter();
   const { user, userData } = useUserData();
+  const { activeProfile } = useBirthProfiles();
   const { formatPrice } = useCurrency();
 
   const [price, setPrice] = useState<number>(499);
@@ -89,11 +91,27 @@ export default function CompletePariharaPlanModal({
     }
     if (isOpen) {
       fetchPricing();
-      if (userData?.name) {
-        setFormData((prev) => ({ ...prev, name: userData.name }));
+      if (activeProfile) {
+        setFormData((prev) => ({
+          ...prev,
+          name: activeProfile.name || prev.name,
+          gender: activeProfile.gender || prev.gender,
+          dob: toDateInputValue(activeProfile.dob) || prev.dob,
+          time: toTimeInputValue(activeProfile.time) || prev.time,
+          place: activeProfile.place || prev.place,
+        }));
+      } else if (userData?.name) {
+        setFormData((prev) => ({
+          ...prev,
+          name: userData.name || prev.name,
+          gender: userData.gender || prev.gender,
+          dob: toDateInputValue(userData.dob) || prev.dob,
+          time: toTimeInputValue(userData.tob) || prev.time,
+          place: userData.pob || prev.place,
+        }));
       }
     }
-  }, [isOpen, userData]);
+  }, [isOpen, userData, activeProfile]);
 
   if (!isOpen) return null;
 

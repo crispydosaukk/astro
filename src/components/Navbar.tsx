@@ -20,6 +20,10 @@ import {
   Clock,
   Globe,
   Check,
+  UserPlus,
+  Calendar as CalendarIcon,
+  Phone,
+  Plus,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { auth } from '@/lib/firebase/config';
@@ -29,6 +33,8 @@ import { db } from '@/lib/firebase/config';
 import UserDropdown from './UserDropdown';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { useBirthProfiles, formatDisplayDob } from '@/context/BirthProfileContext';
+import { useUserData } from '@/lib/useUserData';
 
 const servicesList = [
   {
@@ -217,6 +223,8 @@ export default function Navbar() {
   const pathname = usePathname();
   const { formatPrice } = useCurrency();
   const { language, setLanguage, t, currentLangOption, languages } = useLanguage();
+  const { userData } = useUserData();
+  const { profiles, activeProfile, setActiveProfile, openProfileModal } = useBirthProfiles();
 
   // Close language dropdown on outside click
   useEffect(() => {
@@ -687,10 +695,28 @@ export default function Navbar() {
 
               {user ? (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => openProfileModal('add')}
+                    className="hidden xl:flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border border-[#E5D9C8] bg-[#FAF6F0] text-[#713B32] hover:border-[#713B32] hover:bg-[#EDE4D5]/70 transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                    title="Add or Switch Birth Profile"
+                  >
+                    <UserPlus size={14} className="text-[#C9952B]" />
+                    <span>Add Profile</span>
+                  </button>
                   <UserDropdown />
                 </>
               ) : (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => openProfileModal(profiles.length > 0 ? 'list' : 'add')}
+                    className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border border-[#E5D9C8] bg-[#FAF6F0] text-[#713B32] hover:border-[#713B32] hover:bg-[#EDE4D5]/70 transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                    title="Birth Profiles & Add Profile"
+                  >
+                    <UserPlus size={14} className="text-[#C9952B]" />
+                    <span>{activeProfile?.name || 'Add Profile'}</span>
+                  </button>
                   <Link
                     href="/sign-up-login-screen"
                     className="flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border border-[#E5D9C8] text-[#292522] hover:border-[#713B32] hover:text-[#713B32] hover:bg-[#F8F3EA] transition-all duration-200 shadow-sm whitespace-nowrap shrink-0"
@@ -736,6 +762,71 @@ export default function Navbar() {
               className="lg:hidden bg-[#FFFDFC] border-t border-[#E5D9C8] shadow-2xl absolute w-full max-h-[calc(100vh-80px)] overflow-y-auto"
             >
               <div className="px-6 py-4 space-y-1">
+                {/* Mobile Menu Customer Profile & Birth Profile Switcher Card */}
+                <div className="p-3 bg-[#F8F3EA] rounded-2xl border border-[#E5D9C8] space-y-2 mb-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-full bg-[#EDE4D5] border border-[#E5D9C8] flex items-center justify-center text-base shrink-0">
+                        {activeProfile?.emoji || '🧘'}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-[#292522] truncate">
+                          {activeProfile?.name || userData?.name || user?.displayName || 'Customer Profile'}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-[#6B5E55]">
+                          {(user?.phoneNumber || userData?.phone || userData?.phoneNumber) && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Phone size={10} className="text-[#C9952B]" />
+                              {user?.phoneNumber || userData?.phone || userData?.phoneNumber}
+                            </span>
+                          )}
+                          {(activeProfile?.dob || userData?.dob) && (
+                            <span className="inline-flex items-center gap-0.5 font-semibold text-[#713B32]">
+                              <CalendarIcon size={10} className="text-[#C9952B]" />
+                              DOB: {formatDisplayDob(activeProfile?.dob || userData?.dob)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false);
+                        openProfileModal('add');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#713B32] text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                    >
+                      <Plus size={12} /> Add Profile
+                    </button>
+                  </div>
+
+                  {profiles.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      {profiles.map((bp) => {
+                        const isSel = activeProfile?.id === bp.id || bp.active;
+                        return (
+                          <button
+                            key={bp.id}
+                            type="button"
+                            onClick={async () => {
+                              await setActiveProfile(bp.id);
+                            }}
+                            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap border flex items-center gap-1 shrink-0 cursor-pointer ${
+                              isSel
+                                ? 'bg-[#713B32] text-white border-[#713B32]'
+                                : 'bg-[#FFFDFC] text-[#292522] border-[#E5D9C8]'
+                            }`}
+                          >
+                            <span>{bp.emoji}</span>
+                            <span>{bp.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 {/* Mobile Menu Dedicated Language Switcher */}
                 <div className="p-3 bg-[#FAF6F0] rounded-2xl border border-[#E5D9C8] space-y-2 mb-3 notranslate">
                   <div className="flex items-center justify-between text-xs font-bold text-[#713B32]">

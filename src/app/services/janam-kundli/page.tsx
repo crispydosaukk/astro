@@ -24,17 +24,21 @@ import {
   Activity,
   PhoneCall,
   Bot,
+  Users,
+  Plus,
 } from 'lucide-react';
 import CityLocationInput from '@/components/CityLocationInput';
 import AstrologerCtaBanner from '@/components/AstrologerCtaBanner';
 import DynamicPageContent from '@/components/DynamicPageContent';
 import { useUserData } from '@/lib/useUserData';
+import { useBirthProfiles, formatDisplayDob, toDateInputValue, toTimeInputValue } from '@/context/BirthProfileContext';
 import { calculateBirthChartData } from '@/lib/vedicAstrologyEngine';
 import VedicSquareChart from '@/components/VedicSquareChart';
 import { getActiveCustomerProfile, saveActiveCustomerProfile } from '@/lib/customerProfile';
 
 export default function FreeJanamKundliPage() {
   const { user, userData } = useUserData();
+  const { profiles, activeProfile, setActiveProfile, openProfileModal } = useBirthProfiles();
   const [formData, setFormData] = useState({
     name: '',
     gender: 'Male',
@@ -45,20 +49,20 @@ export default function FreeJanamKundliPage() {
     lon: '',
   });
 
-  // Auto-fetch customer profile upon login
+  // Automatically sync with active birth profile whenever selected or updated
   useEffect(() => {
     const profile = getActiveCustomerProfile(userData);
     setFormData((prev) => ({
       ...prev,
-      name: prev.name || profile.name,
-      gender: prev.gender || profile.gender || 'Male',
-      dob: prev.dob || profile.dob,
-      tob: prev.tob || profile.tob,
-      pob: prev.pob || profile.pob,
-      lat: prev.lat || profile.lat || '',
-      lon: prev.lon || profile.lon || '',
+      name: activeProfile?.name || profile.name || prev.name,
+      gender: activeProfile?.gender || profile.gender || prev.gender || 'Male',
+      dob: toDateInputValue(activeProfile?.dob || profile.dob) || prev.dob,
+      tob: toTimeInputValue(activeProfile?.time || profile.tob) || prev.tob,
+      pob: activeProfile?.place || profile.pob || prev.pob,
+      lat: activeProfile?.lat || profile.lat || prev.lat || '',
+      lon: activeProfile?.lon || profile.lon || prev.lon || '',
     }));
-  }, [userData]);
+  }, [activeProfile, userData]);
 
   const [activeTab, setActiveTab] = useState<
     'overview' | 'd1' | 'd9' | 'planets' | 'dasha' | 'yogas' | 'predictions' | 'remedies'
@@ -368,6 +372,40 @@ export default function FreeJanamKundliPage() {
                   Accurate birth parameters unlock exact Lagna, Nakshatra & Dasha predictions
                 </p>
               </div>
+
+              {profiles.length > 0 && (
+                <div className="mb-4 p-3 rounded-2xl bg-[#F8F3EA] border border-[#E5D9C8] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 overflow-x-auto">
+                    <Users size={14} className="text-[#C9952B] shrink-0" />
+                    {profiles.map((bp) => {
+                      const isSel = activeProfile?.id === bp.id || bp.active;
+                      return (
+                        <button
+                          key={bp.id}
+                          type="button"
+                          onClick={() => setActiveProfile(bp.id)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border flex items-center gap-1 cursor-pointer transition-all ${
+                            isSel
+                              ? 'bg-[#713B32] text-white border-[#713B32]'
+                              : 'bg-white text-[#292522] border-[#E5D9C8] hover:border-[#C9952B]'
+                          }`}
+                        >
+                          <span>{bp.emoji}</span>
+                          <span>{bp.name}</span>
+                          {bp.dob && <span className="opacity-75 text-[10px]">({formatDisplayDob(bp.dob)})</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openProfileModal('add')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#713B32] text-white text-xs font-bold hover:bg-[#5B2E27] cursor-pointer"
+                  >
+                    <Plus size={12} /> Add Profile
+                  </button>
+                </div>
+              )}
 
               <form onSubmit={handleCalculate} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">

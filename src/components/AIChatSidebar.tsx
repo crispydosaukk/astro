@@ -33,9 +33,13 @@ import {
   BarChart3,
   ArrowRight,
   Clock,
+  Plus,
+  Edit3,
+  Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUserData } from '@/lib/useUserData';
+import { useBirthProfiles, formatDisplayDob } from '@/context/BirthProfileContext';
 import { useCurrency } from '@/lib/CurrencyContext';
 import AppImage from '@/components/ui/AppImage';
 import ConfirmModal from '@/components/ui/ConfirmModal';
@@ -455,6 +459,12 @@ function renderFormattedMessageContent(rawContent: string, isUser: boolean) {
 export default function AIChatSidebar() {
   const pathname = usePathname();
   const { user, userData } = useUserData();
+  const { profiles, activeProfile, setActiveProfile, openProfileModal } = useBirthProfiles();
+
+  const chatProfileTag = activeProfile
+    ? `${activeProfile.id}_${(activeProfile.dob || '').replace(/\W/g, '')}`
+    : `${(userData?.dob || '').replace(/\W/g, '') || 'default'}`;
+  const chatStorageKey = `astroparihar_floating_chat_${user?.uid || 'guest'}_${chatProfileTag}`;
 
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -581,7 +591,7 @@ export default function AIChatSidebar() {
       if (targetAstro) {
         setActiveAstrologer(targetAstro);
         // Start fresh consultation with target astrologer, hiding previous astrologer's chat
-        const rawName = userData?.name || user?.displayName || 'Devotee';
+        const rawName = activeProfile?.name || userData?.name || user?.displayName || 'Devotee';
         const welcomeName = rawName.toLowerCase().includes('admin') ? 'Devotee' : rawName;
         setMessages([
           {
@@ -646,13 +656,15 @@ export default function AIChatSidebar() {
     }
   }, [userData]);
 
-  // Derive Personal Profile, Year Comparison, and Timeline (with persistent localStorage Kundli cache)
+  // Derive Personal Profile, Year Comparison, and Timeline (strictly reflecting selected activeProfile first)
   useEffect(() => {
-    let dob = userData?.dob;
-    let tob = userData?.tob;
-    let pob = userData?.pob;
-    let name = userData?.name || user?.displayName;
-    let gender = userData?.gender;
+    let dob = activeProfile?.dob || userData?.dob;
+    let tob = activeProfile?.time || userData?.tob;
+    let pob = activeProfile?.place || userData?.pob;
+    let name = activeProfile?.name || userData?.name || user?.displayName;
+    let gender = activeProfile?.gender || userData?.gender;
+    const lat = activeProfile?.lat || userData?.lat;
+    const lon = activeProfile?.lon || userData?.lon;
 
     if (typeof window !== 'undefined' && (!dob || !pob)) {
       try {
@@ -665,7 +677,7 @@ export default function AIChatSidebar() {
           name = name || parsed.name;
           gender = gender || parsed.gender;
         }
-      } catch (e) {
+      } catch {
         // ignore
       }
     }
@@ -677,8 +689,8 @@ export default function AIChatSidebar() {
           dob,
           tob || '12:00 PM',
           pob || 'New Delhi, India',
-          userData?.lat,
-          userData?.lon,
+          lat,
+          lon,
           name || 'Devotee',
           gender || 'Devotee'
         );
@@ -688,8 +700,12 @@ export default function AIChatSidebar() {
       } catch (err) {
         console.warn('Sidebar chart derivation error:', err);
       }
+    } else {
+      setUserProfile(null);
+      setYearComparison([]);
+      setTimelineMilestones([]);
     }
-  }, [userData, user]);
+  }, [activeProfile, userData, user]);
 
   // Fetch dynamic price and pending predictions from backend
   useEffect(() => {
@@ -737,10 +753,10 @@ export default function AIChatSidebar() {
     }
   };
 
-  // Load chat from localStorage on mount
+  // Load profile-scoped chat from localStorage when active profile or language changes
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('astroparihar_floating_chat');
+      const saved = localStorage.getItem(chatStorageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -752,31 +768,31 @@ export default function AIChatSidebar() {
       console.warn('Could not read chat history from storage:', e);
     }
 
-    // Default welcome message with 6 recommendations
-    const rawName = userData?.name || user?.displayName || 'Devotee';
+    // Default welcome message tailored to selected birth profile
+    const rawName = activeProfile?.name || userData?.name || user?.displayName || 'Devotee';
     const welcomeName = rawName.toLowerCase().includes('admin') ? 'Devotee' : rawName;
     const welcome = getWelcomeMessage(language, welcomeName, sessionAstrologer.name);
     setMessages([
       {
-        id: 'welcome-msg',
+        id: `welcome-msg-${chatProfileTag}`,
         role: 'assistant',
         content: welcome.content,
         timestamp: new Date().toISOString(),
         recommendations: welcome.recommendations,
       },
     ]);
-  }, [user, userData, language, sessionAstrologer]);
+  }, [user, userData, activeProfile, chatStorageKey, chatProfileTag, language, sessionAstrologer]);
 
-  // Save messages to storage
+  // Save messages to profile-scoped storage
   useEffect(() => {
     if (messages.length > 0) {
       try {
-        localStorage.setItem('astroparihar_floating_chat', JSON.stringify(messages.slice(-25)));
+        localStorage.setItem(chatStorageKey, JSON.stringify(messages.slice(-25)));
       } catch (e) {
         console.warn('Could not persist chat:', e);
       }
     }
-  }, [messages]);
+  }, [messages, chatStorageKey]);
 
   // Auto scroll to bottom
   useEffect(() => {
@@ -871,11 +887,11 @@ export default function AIChatSidebar() {
 
     try {
       let userInfo = {
-        name: userData?.name || user?.displayName || 'Devotee',
-        gender: userData?.gender || '',
-        dob: userData?.dob || '',
-        tob: userData?.tob || '',
-        pob: userData?.pob || '',
+        name: activeProfile?.name || userData?.name || user?.displayName || 'Devotee',
+        gender: activeProfile?.gender || userData?.gender || '',
+        dob: activeProfile?.dob || userData?.dob || '',
+        tob: activeProfile?.time || userData?.tob || '',
+        pob: activeProfile?.place || userData?.pob || '',
       };
 
       // Persistent Kundli cache fallback from localStorage
@@ -998,7 +1014,7 @@ export default function AIChatSidebar() {
     try {
       sessionStorage.setItem('astroparihar_session_astro_id', nextAstro.id);
     } catch {}
-    const rawName = userData?.name || user?.displayName || 'Devotee';
+    const rawName = activeProfile?.name || userData?.name || user?.displayName || 'Devotee';
     const welcomeName = rawName.toLowerCase().includes('admin') ? 'Devotee' : rawName;
     const welcome = getWelcomeMessage(language, welcomeName, nextAstro.name);
     const initial: ChatMessage[] = [
@@ -1011,7 +1027,7 @@ export default function AIChatSidebar() {
       },
     ];
     setMessages(initial);
-    localStorage.removeItem('astroparihar_floating_chat');
+    localStorage.removeItem(chatStorageKey);
     setShowClearConfirm(false);
   };
 
@@ -1242,7 +1258,7 @@ export default function AIChatSidebar() {
                                 setLangDropdownOpen(false);
                                 setMessages((prev) => {
                                   if (prev.length === 1 && prev[0].id.startsWith('welcome')) {
-                                    const rawName = userData?.name || user?.displayName || 'Devotee';
+                                    const rawName = activeProfile?.name || userData?.name || user?.displayName || 'Devotee';
                                     const welcomeName = rawName.toLowerCase().includes('admin') ? 'Devotee' : rawName;
                                     const welcome = getWelcomeMessage(l.code, welcomeName, currentAstrologer.name);
                                     return [
@@ -1339,6 +1355,52 @@ export default function AIChatSidebar() {
                     </Link>
                   )}
                 </div>
+              </div>
+
+              {/* Active Birth Profile Selector Strip (Same Multi-Profile Switcher as Mobile App) */}
+              <div className="px-3 py-2 bg-[#FFF8EB] border-b border-[#E5D9C8] flex items-center justify-between gap-2 text-xs shrink-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0 flex-1">
+                  <Users size={13} className="text-[#C9952B] shrink-0" />
+                  {profiles.length > 0 ? (
+                    profiles.map((bp) => {
+                      const isSel = activeProfile?.id === bp.id || bp.active;
+                      return (
+                        <button
+                          key={bp.id}
+                          type="button"
+                          onClick={() => setActiveProfile(bp.id)}
+                          className={`px-2 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border flex items-center gap-1 transition-all shrink-0 cursor-pointer ${
+                            isSel
+                              ? 'bg-[#713B32] text-white border-[#713B32] shadow-xs'
+                              : 'bg-white text-[#292522] border-[#E5D9C8] hover:border-[#C9952B]'
+                          }`}
+                          title={`${bp.name} (${bp.type})${bp.dob ? ` • DOB: ${formatDisplayDob(bp.dob)}` : ''}`}
+                        >
+                          <span>{bp.emoji}</span>
+                          <span>{bp.name}</span>
+                          {bp.dob && (
+                            <span className={`text-[9.5px] ${isSel ? 'text-white/80' : 'text-[#6B5E55]'}`}>
+                              • {formatDisplayDob(bp.dob)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <span className="text-[11px] text-[#6B5E55] truncate">
+                      {activeProfile?.name || userData?.name || 'Add birth details for Kundli accuracy'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openProfileModal('add')}
+                  className="px-2 py-1 rounded-lg bg-[#075E54] hover:bg-[#054C44] text-white text-[10px] font-bold flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+                  title="Add Birth Profile"
+                >
+                  <Plus size={11} />
+                  <span>Add</span>
+                </button>
               </div>
 
               {/* Prediction Outcome Verification Banner (Did it work?) */}
@@ -1807,13 +1869,50 @@ export default function AIChatSidebar() {
               {/* 2. PERSONAL ASTROLOGY PROFILE VIEW (ITEM 4) */}
               {activeTab === 'profile' && (
                 <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs bg-[#FDFBF7]">
+                  {/* Quick Birth Profile Switcher & Manager inside Profile Tab */}
+                  <div className="p-3 rounded-2xl bg-[#F8F3EA] border border-[#E5D9C8] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-extrabold text-[#713B32] uppercase tracking-wider flex items-center gap-1.5">
+                        <Users size={13} className="text-[#C9952B]" />
+                        Selected Birth Profile ({profiles.length})
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {activeProfile && (
+                          <button
+                            type="button"
+                            onClick={() => openProfileModal('edit', activeProfile)}
+                            className="px-2 py-1 rounded-lg bg-white border border-[#E5D9C8] text-[#713B32] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#EDE4D5]"
+                          >
+                            <Edit3 size={10} /> Edit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openProfileModal('add')}
+                          className="px-2 py-1 rounded-lg bg-[#713B32] text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#5B2E27]"
+                        >
+                          <Plus size={10} /> Add Profile
+                        </button>
+                      </div>
+                    </div>
+                    {activeProfile && (
+                      <div className="text-[11px] text-[#6B5E55] flex flex-wrap gap-x-2 gap-y-0.5">
+                        <strong className="text-[#292522]">{activeProfile.emoji} {activeProfile.name}</strong>
+                        <span>({activeProfile.type})</span>
+                        {activeProfile.dob && <span>• DOB: {formatDisplayDob(activeProfile.dob)}</span>}
+                        {activeProfile.time && <span>• {activeProfile.time}</span>}
+                        {activeProfile.place && <span>• {activeProfile.place}</span>}
+                      </div>
+                    )}
+                  </div>
+
                   {userProfile ? (
                     <div className="space-y-3.5">
                       {/* Identity Card */}
                       <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#713B32] to-[#8E4C41] text-white shadow-md space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-extrabold text-sm flex items-center gap-1.5 text-[#FFEBB3]">
-                            <Sparkles size={15} /> {userData?.name || user?.displayName || 'Devotee'}
+                            <Sparkles size={15} /> {activeProfile?.name || userData?.name || user?.displayName || 'Devotee'}
                           </span>
                           <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-bold">
                             Lagna: {userProfile.personality.ascendant}

@@ -599,7 +599,7 @@ export default function TalkToAstrologerPage() {
         astrologerId: selectedAstrologer?.id,
         astrologerName: selectedAstrologer?.name,
         customerId: user.uid,
-        customerName: user.displayName || user.email,
+        customerName: userData?.name || user.displayName || user.email,
         roomID,
         type: consultationType,
         date: new Date().toISOString().split('T')[0],
@@ -609,6 +609,22 @@ export default function TalkToAstrologerPage() {
         status: 'pending',
         createdAt: serverTimestamp(),
       });
+
+      // Notify Astrologer's mobile app immediately via push notification
+      fetch('/api/consultations/notify-astrologer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          astrologerId: selectedAstrologer?.id,
+          astrologerName: selectedAstrologer?.name,
+          customerName: userData?.name || user.displayName || 'Customer',
+          consultationId: docRef.id,
+          roomID,
+          type: consultationType,
+          price: pricePerMin,
+          duration: maxDuration,
+        }),
+      }).catch(() => {});
 
       setIsWaiting(true);
       toast.success('Request sent! Waiting for astrologer to accept...');

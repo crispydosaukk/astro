@@ -37,8 +37,11 @@ import {
   User,
   MapPin,
   Check,
+  Users,
+  Plus,
 } from 'lucide-react';
 import { useUserData } from '@/lib/useUserData';
+import { useBirthProfiles, formatDisplayDob, toDateInputValue, toTimeInputValue } from '@/context/BirthProfileContext';
 import { useCurrency } from '@/lib/CurrencyContext';
 import {
   AIAstrologer,
@@ -75,6 +78,7 @@ function TalkToAIAstrologerContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, userData } = useUserData();
+  const { profiles, activeProfile, setActiveProfile, openProfileModal } = useBirthProfiles();
   const { formatPrice, currencySymbol, currencyCode } = useCurrency();
 
   const [astrologers, setAstrologers] = useState<AIAstrologer[]>(DEFAULT_AI_ASTROLOGERS);
@@ -153,18 +157,18 @@ function TalkToAIAstrologerContent() {
     primaryConcern: 'Career Growth & Promotion',
   });
 
-  // Auto-fetch customer profile upon login
+  // Auto-sync intake form whenever active birth profile changes
   useEffect(() => {
     const profile = getActiveCustomerProfile(userData);
     setBirthForm((prev) => ({
       ...prev,
-      name: prev.name || profile.name,
-      gender: prev.gender || profile.gender || 'Male',
-      dob: profile.dob || prev.dob,
-      time: profile.tob || prev.time,
-      place: profile.pob || prev.place,
+      name: activeProfile?.name || profile.name || prev.name,
+      gender: activeProfile?.gender || profile.gender || prev.gender || 'Male',
+      dob: toDateInputValue(activeProfile?.dob || profile.dob) || prev.dob,
+      time: toTimeInputValue(activeProfile?.time || profile.tob) || prev.time,
+      place: activeProfile?.place || profile.pob || prev.place,
     }));
-  }, [userData]);
+  }, [activeProfile, userData]);
 
   // Google Places Autocomplete for Birth City / Place
   useEffect(() => {
@@ -214,19 +218,19 @@ function TalkToAIAstrologerContent() {
     loadData();
   }, []);
 
-  // Pre-fill user data if available
+  // Sync fallback user fields only when no active multi-profile is selected
   useEffect(() => {
-    if (userData) {
+    if (userData && !activeProfile) {
       setBirthForm((prev) => ({
         ...prev,
-        name: userData.name || prev.name,
+        name: prev.name || userData.name || '',
         gender: userData.gender || prev.gender,
-        dob: userData.dob || prev.dob,
-        time: userData.birthTime || prev.time,
-        place: userData.birthPlace || prev.place,
+        dob: toDateInputValue(userData.dob) || prev.dob,
+        time: toTimeInputValue(userData.birthTime || userData.tob) || prev.time,
+        place: userData.birthPlace || userData.pob || prev.place,
       }));
     }
-  }, [userData]);
+  }, [userData, activeProfile]);
 
   // Languages Available
   const allLanguages = useMemo(() => {
@@ -1256,9 +1260,43 @@ function TalkToAIAstrologerContent() {
 
                 {/* Birth Details Intake Form */}
                 <div className="space-y-2.5 pt-1">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                    <Sparkles size={12} className="text-[#C9952B]" /> Birth Details for Kundli Analysis
-                  </h4>
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                      <Sparkles size={12} className="text-[#C9952B]" /> Birth Details for Kundli Analysis
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => openProfileModal('add')}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#713B32] text-white text-[10px] font-bold hover:bg-[#5B2E27] cursor-pointer"
+                    >
+                      <Plus size={11} /> Add Profile
+                    </button>
+                  </div>
+
+                  {profiles.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      <Users size={13} className="text-[#C9952B] shrink-0" />
+                      {profiles.map((bp) => {
+                        const isSel = activeProfile?.id === bp.id || bp.active;
+                        return (
+                          <button
+                            key={bp.id}
+                            type="button"
+                            onClick={() => setActiveProfile(bp.id)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border flex items-center gap-1 transition-all shrink-0 cursor-pointer ${
+                              isSel
+                                ? 'bg-[#713B32] text-white border-[#713B32]'
+                                : 'bg-background text-foreground border-border hover:border-[#C9952B]'
+                            }`}
+                          >
+                            <span>{bp.emoji}</span>
+                            <span>{bp.name}</span>
+                            {bp.dob && <span className="opacity-75 text-[9.5px]">({formatDisplayDob(bp.dob)})</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* Name & Gender */}
                   <div className="grid grid-cols-2 gap-2.5">

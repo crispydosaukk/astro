@@ -3,9 +3,11 @@ import type { Metadata, Viewport } from 'next';
 import { Toaster } from 'sonner';
 import { CurrencyProvider } from '@/lib/CurrencyContext';
 import { AuthProvider } from '@/context/AuthContext';
+import { BirthProfileProvider } from '@/context/BirthProfileContext';
 import { LanguageProvider } from '@/context/LanguageContext';
 import GlobalFooterAndBottomBar from '@/components/GlobalFooterAndBottomBar';
 import AIChatSidebar from '@/components/AIChatSidebar';
+import BirthProfileModal from '@/components/BirthProfileModal';
 import '../styles/tailwind.css';
 
 export const viewport: Viewport = {
@@ -53,14 +55,17 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     <html lang={initialLanguage} data-lang={initialLanguage} suppressHydrationWarning>
       <body className="font-sans antialiased" suppressHydrationWarning>
         <AuthProvider>
-          <LanguageProvider initialLanguage={initialLanguage}>
-            <CurrencyProvider>
-              {children}
-              <GlobalFooterAndBottomBar />
-              <AIChatSidebar />
-              <Toaster position="top-center" richColors closeButton />
-            </CurrencyProvider>
-          </LanguageProvider>
+          <BirthProfileProvider>
+            <LanguageProvider initialLanguage={initialLanguage}>
+              <CurrencyProvider>
+                {children}
+                <GlobalFooterAndBottomBar />
+                <AIChatSidebar />
+                <BirthProfileModal />
+                <Toaster position="top-center" richColors closeButton />
+              </CurrencyProvider>
+            </LanguageProvider>
+          </BirthProfileProvider>
         </AuthProvider>
       </body>
     </html>

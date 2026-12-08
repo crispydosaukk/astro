@@ -3,8 +3,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { User as UserIcon } from 'lucide-react';
+import { User as UserIcon, Calendar, Phone, Plus, Check, Edit3, Users } from 'lucide-react';
 import { useUserData } from '@/lib/useUserData';
+import { useBirthProfiles, formatDisplayDob } from '@/context/BirthProfileContext';
 import { auth } from '@/lib/firebase/config';
 import { signOut as firebaseSignOut } from 'firebase/auth';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -17,6 +18,7 @@ export default function UserDropdown() {
   const [mounted, setMounted] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const { user, userData, loading } = useUserData();
+  const { profiles, activeProfile, setActiveProfile, openProfileModal } = useBirthProfiles();
   const router = useRouter();
   const { formatPrice, currencyCode, setCurrencyCode } = useCurrency();
 
@@ -48,24 +50,38 @@ export default function UserDropdown() {
   }, []);
 
   const fullName =
+    activeProfile?.name ||
     userData?.name ||
     user?.displayName ||
     user?.email?.split('@')[0] ||
     (loading ? 'Loading...' : 'User');
   const phoneNumber =
     user?.phoneNumber || userData?.phone || userData?.phoneNumber || (loading ? '...' : '');
+  const dobDisplay = formatDisplayDob(activeProfile?.dob || userData?.dob);
   const walletBalance = userData?.walletBalance || 0;
 
   return (
     <div className="relative" ref={dropdownRef}>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#EDE4D5] hover:bg-[#EDE4D5]/80 transition-colors border border-[#E5D9C8] focus:outline-none shadow-sm"
+        className="flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#EDE4D5] hover:bg-[#EDE4D5]/80 transition-colors border border-[#E5D9C8] focus:outline-none shadow-sm cursor-pointer"
+        title="Profile & Birth Details"
       >
-        <div className="flex items-center justify-center w-8 h-8 rounded-full bg-[#FFFDFC] text-[#713B32]">
-          <UserIcon size={16} />
+        <div className="flex items-center justify-center w-8 h-8 rounded-full bg-[#FFFDFC] text-[#713B32] text-sm">
+          {activeProfile?.emoji ? <span>{activeProfile.emoji}</span> : <UserIcon size={16} />}
         </div>
-        <span className="text-sm font-bold text-[#292522] pr-2 hidden sm:block">My Profile</span>
+        <div className="hidden sm:flex flex-col items-start pr-2 text-left leading-tight">
+          <span className="text-xs font-extrabold text-[#292522] max-w-[110px] truncate">
+            {activeProfile?.name || 'My Profile'}
+          </span>
+          {dobDisplay ? (
+            <span className="text-[10px] font-semibold text-[#713B32]">
+              DOB: {dobDisplay}
+            </span>
+          ) : (
+            <span className="text-[10px] font-semibold text-[#6B5E55]">Profile</span>
+          )}
+        </div>
       </button>
 
       <AnimatePresence>
@@ -75,27 +91,128 @@ export default function UserDropdown() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
             transition={{ duration: 0.2 }}
-            className="absolute right-0 mt-2 w-72 bg-[#FFFDFC] rounded-2xl shadow-2xl border border-[#E5D9C8] z-50 overflow-hidden"
+            className="absolute right-0 mt-2 w-80 bg-[#FFFDFC] rounded-2xl shadow-2xl border border-[#E5D9C8] z-50 overflow-hidden"
           >
-            {/* User Profile Header */}
-            <div className="p-5 flex items-center gap-4 border-b border-[#E5D9C8] bg-[#F8F3EA]">
-              <div className="w-12 h-12 rounded-full bg-[#EDE4D5] flex items-center justify-center flex-shrink-0 text-[#713B32]">
-                <UserIcon size={22} />
+            {/* User Profile Header (Name, Phone Number & DOB) */}
+            <div className="p-4 border-b border-[#E5D9C8] bg-[#F8F3EA] space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-full bg-[#EDE4D5] border border-[#E5D9C8] flex items-center justify-center flex-shrink-0 text-[#713B32] text-lg">
+                    {activeProfile?.emoji ? <span>{activeProfile.emoji}</span> : <UserIcon size={20} />}
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-sm font-extrabold text-[#292522] truncate">{fullName}</h3>
+                      {activeProfile?.type && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#EDE4D5] text-[#713B32] text-[9px] font-bold shrink-0">
+                          {activeProfile.type}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-medium text-[#6B5E55] truncate flex items-center gap-1">
+                      <Phone size={11} className="text-[#C9952B] shrink-0" />
+                      <span>{phoneNumber || (loading ? 'Loading...' : 'No Phone Added')}</span>
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#713B32] truncate flex items-center gap-1 mt-0.5">
+                      <Calendar size={11} className="text-[#C9952B] shrink-0" />
+                      <span>
+                        {dobDisplay
+                          ? `DOB: ${dobDisplay}${activeProfile?.time ? ` • ${activeProfile.time}` : ''}`
+                          : 'DOB: Not added yet'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                {activeProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      openProfileModal('edit', activeProfile);
+                    }}
+                    className="p-1.5 rounded-lg bg-[#FFFDFC] hover:bg-[#EDE4D5] text-[#713B32] border border-[#E5D9C8] shrink-0 cursor-pointer"
+                    title="Edit Active Profile"
+                  >
+                    <Edit3 size={13} />
+                  </button>
+                )}
               </div>
-              <div className="flex flex-col overflow-hidden">
-                <h3 className="text-base font-bold text-[#292522] truncate">{fullName}</h3>
-                {phoneNumber ? (
-                  <p className="text-xs font-medium text-[#6B5E55] truncate">{phoneNumber}</p>
-                ) : (
-                  <p className="text-xs font-medium text-[#6B5E55] truncate">
-                    {loading ? 'Loading...' : 'No Phone Added'}
-                  </p>
+
+              {/* Quick Active Birth Profile Switcher + Add Profile */}
+              <div className="pt-2 border-t border-[#E5D9C8]/80 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-[#6B5E55] uppercase tracking-wider flex items-center gap-1">
+                    <Users size={11} className="text-[#C9952B]" />
+                    Birth Profiles ({profiles.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsOpen(false);
+                      openProfileModal('add');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#713B32] hover:bg-[#5B2E27] text-white text-[10px] font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    <Plus size={11} /> Add Profile
+                  </button>
+                </div>
+
+                {profiles.length > 0 && (
+                  <div className="max-h-32 overflow-y-auto space-y-1 pr-0.5">
+                    {profiles.map((bp) => {
+                      const isSel = activeProfile?.id === bp.id || bp.active;
+                      return (
+                        <button
+                          key={bp.id}
+                          type="button"
+                          onClick={async () => {
+                            await setActiveProfile(bp.id);
+                          }}
+                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left text-xs transition-all border cursor-pointer ${
+                            isSel
+                              ? 'bg-[#FFFDFC] border-[#C9952B] text-[#292522] font-bold shadow-xs'
+                              : 'bg-transparent border-transparent hover:bg-[#EDE4D5]/60 text-[#6B5E55]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-sm shrink-0">{bp.emoji || '🌟'}</span>
+                            <div className="min-w-0">
+                              <div className="truncate text-[11px] font-bold text-[#292522]">
+                                {bp.name} <span className="text-[9px] font-semibold text-[#713B32]">({bp.type})</span>
+                              </div>
+                              <div className="text-[9.5px] text-[#6B5E55] truncate">
+                                {formatDisplayDob(bp.dob) || 'No DOB'}{bp.moonSign ? ` • ${bp.moonSign}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          {isSel && (
+                            <span className="w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                              <Check size={10} strokeWidth={3} />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
 
             {/* Menu Items */}
             <div className="py-2 flex flex-col">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  openProfileModal('list');
+                }}
+                className="px-5 py-2.5 text-sm font-semibold text-[#292522] hover:bg-[#F8F3EA] hover:text-[#713B32] transition-colors flex items-center justify-between text-left cursor-pointer"
+              >
+                <span>Manage Birth Profiles</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EDE4D5] text-[#713B32]">
+                  {profiles.length} {profiles.length === 1 ? 'Profile' : 'Profiles'}
+                </span>
+              </button>
               <Link
                 href="/notifications"
                 onClick={() => setIsOpen(false)}
