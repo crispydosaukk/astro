@@ -61,6 +61,12 @@ interface AstrologerData {
   isSuspended: boolean;
   isFeatured: boolean;
   isFullTimeApproved: boolean;
+  probationMonths?: number;
+  probationTarget?: number;
+  probationEndDate?: string;
+  fullTimeApprovalRequested?: boolean;
+  fullTimeApprovalRequestedAt?: string;
+  realCompletedConsultations?: number;
   dashboardDisabled: boolean;
   showOnWebsite: boolean;
   suspensionReason?: string;
@@ -92,7 +98,15 @@ interface AstrologerStats {
   fullTimeCount: number;
 }
 
-type StatusFilter = 'all' | 'active' | 'deactivated' | 'online' | 'offline' | 'suspended';
+type StatusFilter =
+  | 'all'
+  | 'active'
+  | 'deactivated'
+  | 'online'
+  | 'offline'
+  | 'suspended'
+  | 'probation'
+  | 'fulltime_requests';
 
 export default function AdminAstrologersTable() {
   const [search, setSearch] = useState('');
@@ -150,6 +164,10 @@ export default function AdminAstrologersTable() {
   const [editingReviewsCount, setEditingReviewsCount] = useState<string>('');
   const [editingConsultations, setEditingConsultations] = useState<string>('');
   const [editingBadge, setEditingBadge] = useState<string>('Top Rated');
+  const [editingProbationMonths, setEditingProbationMonths] = useState<string>('3');
+  const [editingProbationTarget, setEditingProbationTarget] = useState<string>('25');
+  const [editingProbationEndDate, setEditingProbationEndDate] = useState<string>('');
+  const [isExtendingProbation, setIsExtendingProbation] = useState(false);
   const [reviewsList, setReviewsList] = useState<ReviewItem[]>([]);
   const [isSavingStats, setIsSavingStats] = useState(false);
 
@@ -385,7 +403,7 @@ export default function AdminAstrologersTable() {
       });
       const data = await res.json();
       if (res.ok && data.success && data.astrologer) {
-        replaceRow(data.astrologer);
+        replaceRow({ ...data.astrologer, realCompletedConsultations: ast.realCompletedConsultations });
         toast.success(`${ast.name} granted Full-Time Verified status!`);
       } else {
         toast.error(data.error || 'Failed to approve full-time');
@@ -394,6 +412,39 @@ export default function AdminAstrologersTable() {
       toast.error('Network error approving full-time');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  // Extend Probation Period
+  const handleExtendProbation = async (ast: AstrologerData, extensionDays: number) => {
+    setIsExtendingProbation(true);
+    try {
+      const res = await fetch('/api/admin/astrologers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'extend_probation',
+          astrologerId: ast.id,
+          extensionDays,
+          probationMonths: Number(editingProbationMonths) || ast.probationMonths || 3,
+          probationTarget: Number(editingProbationTarget) || ast.probationTarget || 25,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.astrologer) {
+        const updated = { ...data.astrologer, realCompletedConsultations: ast.realCompletedConsultations };
+        replaceRow(updated);
+        if (updated.probationEndDate) {
+          setEditingProbationEndDate(String(updated.probationEndDate).slice(0, 10));
+        }
+        toast.success(`Extended probation for ${ast.name} by ${extensionDays} days.`);
+      } else {
+        toast.error(data.error || 'Failed to extend probation');
+      }
+    } catch {
+      toast.error('Network error extending probation');
+    } finally {
+      setIsExtendingProbation(false);
     }
   };
 
@@ -496,6 +547,9 @@ export default function AdminAstrologersTable() {
     setEditingReviewsCount(String(ast.reviewsCount || 0));
     setEditingConsultations(String(ast.consultations || 0));
     setEditingBadge(ast.badge || 'Top Rated');
+    setEditingProbationMonths(String(ast.probationMonths || 3));
+    setEditingProbationTarget(String(ast.probationTarget || 25));
+    setEditingProbationEndDate(ast.probationEndDate ? String(ast.probationEndDate).slice(0, 10) : '');
     setReviewsList(ast.reviewsList || []);
   };
 
@@ -523,6 +577,9 @@ export default function AdminAstrologersTable() {
             reviewsCount: Number(editingReviewsCount) || 0,
             consultations: Number(editingConsultations) || 0,
             badge: editingBadge,
+            probationMonths: Number(editingProbationMonths) || 3,
+            probationTarget: Number(editingProbationTarget) || 25,
+            probationEndDate: editingProbationEndDate || undefined,
             reviewsList,
           },
         }),
@@ -573,6 +630,8 @@ export default function AdminAstrologersTable() {
       if (statusFilter === 'online' && (!a.isOnline || !a.isActive || a.isSuspended)) return false;
       if (statusFilter === 'offline' && (a.isOnline || !a.isActive || a.isSuspended)) return false;
       if (statusFilter === 'suspended' && !a.isSuspended) return false;
+      if (statusFilter === 'probation' && (a.isFullTimeApproved || a.isSuspended)) return false;
+      if (statusFilter === 'fulltime_requests' && (!a.fullTimeApprovalRequested || a.isFullTimeApproved)) return false;
 
       if (!q) return true;
       return (
@@ -700,6 +759,14 @@ export default function AdminAstrologersTable() {
                 { id: 'offline', label: `Offline (${stats.offlineCount})` },
                 { id: 'deactivated', label: `Deactivated (${stats.inactiveCount})` },
                 { id: 'suspended', label: `Suspended (${stats.suspendedCount})` },
+                {
+                  id: 'probation',
+                  label: `Probation (${astrologers.filter((a) => !a.isFullTimeApproved && !a.isSuspended).length})`,
+                },
+                {
+                  id: 'fulltime_requests',
+                  label: `Full-Time Requests (${astrologers.filter((a) => a.fullTimeApprovalRequested && !a.isFullTimeApproved).length})`,
+                },
               ] as Array<{ id: StatusFilter; label: string }>
             ).map((pill) => (
               <button
@@ -942,10 +1009,37 @@ export default function AdminAstrologersTable() {
                               Deactivated · Dashboard Off
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">
-                              <ShieldCheck size={11} />
-                              {ast.isFullTimeApproved ? 'Full-Time Active' : 'Live · Approved'}
-                            </span>
+                            <div className="space-y-1">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">
+                                <ShieldCheck size={11} />
+                                {ast.isFullTimeApproved ? 'Full-Time Active' : 'Probation Trial'}
+                              </span>
+                              {!ast.isFullTimeApproved && (
+                                <div className="text-[11px] text-muted-foreground tabular-nums">
+                                  {(() => {
+                                    const completed = Math.max(
+                                      Number(ast.realCompletedConsultations || 0),
+                                      Number(ast.consultations || 0)
+                                    );
+                                    const target = Number(ast.probationTarget || 25);
+                                    const endMs = ast.probationEndDate
+                                      ? new Date(ast.probationEndDate).getTime()
+                                      : ast.createdAt
+                                      ? new Date(ast.createdAt).getTime() + Number(ast.probationMonths || 3) * 30 * 86400000
+                                      : 0;
+                                    const dLeft = endMs
+                                      ? Math.max(0, Math.ceil((endMs - Date.now()) / 86400000))
+                                      : Number(ast.probationMonths || 3) * 30;
+                                    return `${dLeft}d left • ${completed}/${target} calls`;
+                                  })()}
+                                </div>
+                              )}
+                              {ast.fullTimeApprovalRequested && !ast.isFullTimeApproved && (
+                                <span className="inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40">
+                                  Full-Time Requested
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
 
@@ -1441,6 +1535,94 @@ export default function AdminAstrologersTable() {
                       >
                         {selectedAstrologer.isFeatured ? '★ Featured' : 'Standard'}
                       </button>
+                    </div>
+                  </div>
+
+                  {/* Admin Profile, Rate & Rating Control Box */}
+                  <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                          <Award size={14} /> Probation &amp; Full-Time Audit Manager
+                        </p>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Completed:{' '}
+                          <strong className="text-foreground">
+                            {Math.max(
+                              Number(selectedAstrologer.realCompletedConsultations || 0),
+                              Number(selectedAstrologer.consultations || 0)
+                            )}{' '}
+                            / {Number(editingProbationTarget || selectedAstrologer.probationTarget || 25)} calls
+                          </strong>{' '}
+                          · Status:{' '}
+                          <strong className="text-foreground">
+                            {selectedAstrologer.isFullTimeApproved
+                              ? 'Verified Full-Time'
+                              : selectedAstrologer.fullTimeApprovalRequested
+                              ? 'Full-Time Requested (Awaiting Approval)'
+                              : 'On Probation Trial'}
+                          </strong>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {!selectedAstrologer.isFullTimeApproved && (
+                          <button
+                            type="button"
+                            disabled={busyId === selectedAstrologer.id}
+                            onClick={() => handleApproveFullTime(selectedAstrologer)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <CheckCircle2 size={13} />
+                            Approve Full-Time
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isExtendingProbation}
+                          onClick={() => handleExtendProbation(selectedAstrologer, 30)}
+                          className="px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 text-xs font-bold disabled:opacity-50"
+                        >
+                          +30 Days Extend
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-xs font-semibold text-muted-foreground block mb-1">
+                          Probation Duration (Months)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={editingProbationMonths}
+                          onChange={(e) => setEditingProbationMonths(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground font-bold text-xs outline-none focus:border-[#C9952B]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-muted-foreground block mb-1">
+                          Trial Target Consultations
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={editingProbationTarget}
+                          onChange={(e) => setEditingProbationTarget(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground font-bold text-xs outline-none focus:border-[#C9952B]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-muted-foreground block mb-1">
+                          Probation End Date
+                        </label>
+                        <input
+                          type="date"
+                          value={editingProbationEndDate}
+                          onChange={(e) => setEditingProbationEndDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground font-semibold text-xs outline-none focus:border-[#C9952B]"
+                        />
+                      </div>
                     </div>
                   </div>
 

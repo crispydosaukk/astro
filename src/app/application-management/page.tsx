@@ -43,19 +43,69 @@ export default function ApplicationManagementPage() {
 
   const handleUpdateStatus = async (id: string, newLifecycle: string, newAppStatus: string) => {
     try {
+      const isSuspended = newLifecycle === 'suspended';
       await updateCandidateStatus(id, {
         lifecycleStatus: newLifecycle,
         applicationStatus: newAppStatus,
+        isSuspended,
       });
       setCandidates(prev => prev.map(c => c.id === id ? {
         ...c,
         lifecycleStatus: newLifecycle,
         applicationStatus: newAppStatus,
-      } : c));
+        isSuspended,
+      } as any : c));
       setToastMessage(`Application updated to "${newAppStatus}"!`);
       setTimeout(() => setToastMessage(null), 3000);
     } catch (e) {
       console.warn('Status update error:', e);
+    }
+  };
+
+  const handleSuspendToggle = async (cand: Candidate, suspend: boolean) => {
+    try {
+      const action = suspend ? 'suspend' : 'unsuspend';
+      const res = await fetch('/api/admin/astrologers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          astrologerId: cand.id,
+          ...(suspend
+            ? { reason: 'Suspended by Administrator from Application Management.' }
+            : {}),
+        }),
+      });
+      if (!res.ok) {
+        // Fallback if astrologer record doesn't exist yet under cand.id
+        await handleUpdateStatus(
+          cand.id,
+          suspend ? 'suspended' : 'probation',
+          suspend ? 'Suspended' : 'Approved'
+        );
+        return;
+      }
+      const nextLifecycle = suspend ? 'suspended' : 'probation';
+      const nextAppStatus = suspend ? 'Suspended' : 'Approved';
+      await updateCandidateStatus(cand.id, {
+        lifecycleStatus: nextLifecycle,
+        applicationStatus: nextAppStatus,
+        isSuspended: suspend,
+      });
+      setCandidates(prev => prev.map(c => c.id === cand.id ? {
+        ...c,
+        lifecycleStatus: nextLifecycle,
+        applicationStatus: nextAppStatus,
+        isSuspended: suspend,
+      } as any : c));
+      setToastMessage(
+        suspend
+          ? `${cand.name} suspended and removed from live app & website.`
+          : `${cand.name} restored to Approved probation access.`
+      );
+      setTimeout(() => setToastMessage(null), 3500);
+    } catch (e) {
+      console.warn('Suspend toggle error:', e);
     }
   };
 
@@ -100,8 +150,23 @@ export default function ApplicationManagementPage() {
       if (appStatus === 'Assessment Pending') return c.applicationStatus === 'Assessment Pending' || c.lifecycleStatus === 'assessment';
       if (appStatus === 'Interview Pending') return c.applicationStatus === 'Interview Pending' || c.lifecycleStatus === 'interview';
       if (appStatus === 'Human Review') return c.applicationStatus === 'Human Review' || c.lifecycleStatus === 'human-review';
-      if (appStatus === 'Approved') return c.applicationStatus === 'Approved' || c.lifecycleStatus === 'probation' || c.lifecycleStatus === 'verified';
-      if (appStatus === 'Rejected') return c.applicationStatus === 'Rejected' || c.lifecycleStatus === 'rejected';
+      if (appStatus === 'Approved')
+        return (
+          c.lifecycleStatus !== 'suspended' &&
+          c.applicationStatus !== 'Suspended' &&
+          !(c as any).isSuspended &&
+          (c.applicationStatus === 'Approved' ||
+            c.lifecycleStatus === 'probation' ||
+            c.lifecycleStatus === 'verified' ||
+            c.lifecycleStatus === 'approved' ||
+            c.lifecycleStatus === 'full_time')
+        );
+      if (appStatus === 'Rejected')
+        return (
+          c.lifecycleStatus !== 'suspended' &&
+          c.applicationStatus !== 'Suspended' &&
+          (c.applicationStatus === 'Rejected' || c.lifecycleStatus === 'rejected')
+        );
       return (c.applicationStatus || c.lifecycleStatus) === appStatus;
     };
 
@@ -158,6 +223,7 @@ export default function ApplicationManagementPage() {
           <ApplicationTable 
             candidates={filteredCandidates} 
             onUpdateStatus={handleUpdateStatus}
+            onSuspendToggle={handleSuspendToggle}
           />
         )}
       </div>

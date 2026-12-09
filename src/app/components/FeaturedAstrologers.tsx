@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 import { Star, ArrowRight, Bot } from 'lucide-react';
 import AppImage from '@/components/ui/AppImage';
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, getDocs, limit } from 'firebase/firestore';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { useCurrency } from '@/lib/CurrencyContext';
 
 const fallbackFeaturedAstrologers = [
@@ -87,14 +87,21 @@ export default function FeaturedAstrologers() {
   const { formatPrice } = useCurrency();
 
   useEffect(() => {
-    const fetchAstrologers = async () => {
-      try {
-        const q = query(
-          collection(db, 'astrologers'),
-          where('status', 'in', ['approved', 'active', 'probation', 'verified', 'full_time']),
-          limit(15)
-        );
-        const querySnapshot = await getDocs(q);
+    const q = query(
+      collection(db, 'astrologers'),
+      where('status', 'in', [
+        'approved',
+        'active',
+        'probation',
+        'verified',
+        'full_time',
+        'full-time active',
+      ])
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (querySnapshot) => {
         if (!querySnapshot.empty) {
           const visibleDocs = querySnapshot.docs
             .filter((docSnap) => {
@@ -105,13 +112,15 @@ export default function FeaturedAstrologers() {
               if (d.showOnWebsite === false || d.isPublished === false) return false;
               return true;
             })
+            .sort((a, b) => Number(Boolean(b.data()?.isOnline)) - Number(Boolean(a.data()?.isOnline)))
             .slice(0, 8);
+
           const fetchedData = visibleDocs.map((docSnap) => {
             const data = docSnap.data();
             const skillsList = Array.isArray(data.skills)
               ? data.skills
               : typeof data.skills === 'string'
-              ? data.skills.split(',').map((s: string) => s.trim())
+              ? data.skills.split(',').map((s: string) => s.trim()).filter(Boolean)
               : Array.isArray(data.specialisations)
               ? data.specialisations
               : [data.speciality || 'Vedic Astrology'];
@@ -119,49 +128,48 @@ export default function FeaturedAstrologers() {
             const langsList = Array.isArray(data.languages)
               ? data.languages
               : typeof data.languages === 'string'
-              ? data.languages.split(',').map((l: string) => l.trim())
+              ? data.languages.split(',').map((l: string) => l.trim()).filter(Boolean)
               : ['English', 'Hindi'];
+
+            const cleanName = String(data.name || 'Pt. Astrologer')
+              .split(' ')
+              .map((w: string) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ''))
+              .join(' ')
+              .trim();
 
             return {
               id: docSnap.id,
-              name: data.name || 'Pt. Astrologer',
+              name: cleanName,
               specialties: skillsList.length > 0 ? skillsList : ['Vedic Astrology'],
               experience: `${data.experienceYears || data.experience || '10+'} Exp.`,
               rating: Number(data.rating) || 4.9,
-              reviews: Number(data.reviewsCount || data.reviews) || 2847,
-              price: Number(data.amount) || 20,
+              reviews: Number(data.reviewsCount || data.reviews) || 0,
+              price: Number(data.amount || data.pricePerMin || data.pricePerMinute) || 25,
               languages: langsList.length > 0 ? langsList : ['English', 'Hindi'],
-              status:
-                data.isOnline !== undefined ? (data.isOnline ? 'online' : 'offline') : 'online',
-              showOnWebsite: data.showOnWebsite !== undefined ? data.showOnWebsite : (data.isPublished || false),
+              status: Boolean(data.isOnline) ? 'online' : 'offline',
               image:
                 data.profileImageUrl ||
+                data.photoURL ||
                 data.avatar ||
-                `https://ui-avatars.com/api/?name=${encodeURIComponent(data.name || 'A')}&background=random`,
-              badge: data.badge || (data.status === 'probation' ? 'PROBATION' : 'VERIFIED'),
+                `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=713B32&color=fff&size=512`,
+              badge: data.badge || (String(data.status || '').toLowerCase() === 'probation' ? 'PROBATION' : 'VERIFIED'),
             };
           });
 
-          const published = fetchedData.filter((ast: any) => 
-            ast.showOnWebsite === true || 
-            ast.isPublished === true || 
-            ast.id.startsWith('dr-') || 
-            ast.id.startsWith('prof-') || 
-            ast.id.startsWith('acharya-')
-          );
-
-          setAstrologers(published.length > 0 ? published : fallbackFeaturedAstrologers);
+          setAstrologers(fetchedData.length > 0 ? fetchedData : fallbackFeaturedAstrologers);
         } else {
           setAstrologers(fallbackFeaturedAstrologers);
         }
-      } catch (error) {
-        console.error('Failed to fetch featured astrologers:', error);
+        setLoading(false);
+      },
+      (error) => {
+        console.error('Failed to subscribe to featured astrologers:', error);
         setAstrologers(fallbackFeaturedAstrologers);
-      } finally {
         setLoading(false);
       }
-    };
-    fetchAstrologers();
+    );
+
+    return () => unsubscribe();
   }, []);
 
   return (

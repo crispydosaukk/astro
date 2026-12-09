@@ -581,6 +581,7 @@ export default function AdminAstrologerFormBuilder({
                 { label: 'Language Bar Subtitle', val: texts.languageBarSubtitle, key: 'languageBarSubtitle' },
                 { label: 'Language Picker Modal Title', val: value.languageSheetTitle, key: 'languageSheetTitle', top: true },
                 { label: 'Same-as-Calling WhatsApp Label', val: texts.sameAsPhoneLabel, key: 'sameAsPhoneLabel' },
+                { label: 'WhatsApp Synced Prefix', val: texts.whatsappSyncedPrefix, key: 'whatsappSyncedPrefix' },
                 { label: 'Security Badge Notice', val: texts.securityEncrypted, key: 'securityEncrypted' },
               ].map((item) => (
                 <div key={item.key}>
@@ -598,6 +599,93 @@ export default function AdminAstrologerFormBuilder({
                         });
                       }
                     }}
+                    className="w-full px-3 py-2 rounded-xl bg-card border border-border text-xs text-foreground"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-background border border-border space-y-3">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-accent flex items-center gap-1.5">
+              <ShieldCheck size={14} /> Astrologer Declaration &amp; Terms Consent Texts
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                { label: 'Declaration Section Heading', key: 'declarationTitle' as const },
+                { label: 'Unchecked Validation Error Text', key: 'declarationErrorText' as const },
+                { label: 'Terms Consent Prefix', key: 'consentPrefix' as const },
+                { label: 'Terms Link Label', key: 'termsLabel' as const },
+                { label: 'Terms & Privacy Conjunction', key: 'consentAnd' as const },
+                { label: 'Privacy Policy Link Label', key: 'privacyLabel' as const },
+              ].map((item) => (
+                <div key={item.key}>
+                  <label className="block text-[11px] font-bold text-muted-foreground mb-1">{item.label}</label>
+                  <input
+                    type="text"
+                    value={(texts[item.key] as string) || ''}
+                    onChange={(e) =>
+                      onChange({ ...value, texts: { ...texts, [item.key]: e.target.value } })
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-card border border-border text-xs text-foreground"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {renderStringArrayEditor(
+              'Mandatory Declaration Checkbox Items (All items shown above Submit)',
+              texts.declarations || [],
+              (nextDeclarations) =>
+                onChange({ ...value, texts: { ...texts, declarations: nextDeclarations } })
+            )}
+          </div>
+
+          <div className="p-4 rounded-2xl bg-background border border-border space-y-3">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-accent flex items-center gap-1.5">
+              <FileText size={14} /> KYC, Upload &amp; Field Micro-Labels (100% Dynamic)
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                { label: 'Aadhaar Number Input Label', key: 'aadhaarNumberLabel' as const },
+                { label: 'Aadhaar Upload Prompt', key: 'aadhaarUploadPrompt' as const },
+                { label: 'Aadhaar Upload Hint', key: 'aadhaarUploadHint' as const },
+                { label: 'PAN Number Input Label', key: 'panNumberLabel' as const },
+                { label: 'PAN Upload Prompt', key: 'panUploadPrompt' as const },
+                { label: 'PAN Upload Hint', key: 'panUploadHint' as const },
+                { label: 'KYC Ready Badge Text', key: 'kycReadyBadge' as const },
+                { label: 'Mandatory Badge Text', key: 'mandatoryBadge' as const },
+                { label: 'Optional Badge Text', key: 'optionalBadge' as const },
+                { label: 'Certificate Title Field Label', key: 'supportingDocTitleLabel' as const },
+                { label: 'Certificate Title Placeholder', key: 'supportingDocTitlePlaceholder' as const },
+                { label: 'Certificate Category Label', key: 'supportingDocCategoryLabel' as const },
+                { label: 'Attach Document Button Label', key: 'attachDocumentBtn' as const },
+                { label: 'Attached Documents Heading', key: 'attachedDocsHeading' as const },
+                { label: 'Other Specialisation Input Label', key: 'otherSpecLabel' as const },
+                { label: 'Other Specialisation Placeholder', key: 'otherSpecPlaceholder' as const },
+                { label: 'Other Language Input Label', key: 'otherLangLabel' as const },
+                { label: 'Other Language Placeholder', key: 'otherLangPlaceholder' as const },
+                { label: 'Specialisations Selected Suffix', key: 'specialisationsCountSuffix' as const },
+                { label: 'Remedy Areas Selected Suffix', key: 'remedyAreasCountSuffix' as const },
+                { label: 'Languages Selected Prefix', key: 'languagesCountPrefix' as const },
+                { label: 'Loading Remedies Text', key: 'loadingRemediesText' as const },
+                { label: 'Single Select Default Placeholder', key: 'selectOptionPlaceholder' as const },
+                { label: 'Multi Select Default Placeholder', key: 'selectOptionsPlaceholder' as const },
+                { label: 'Select All Hint (Dropdowns)', key: 'selectAllApplyHint' as const },
+                { label: 'Done Button Label (Dropdowns)', key: 'doneBtnLabel' as const },
+                { label: 'Generic File Upload Prompt', key: 'uploadDropzonePrompt' as const },
+                { label: 'Generic File Upload Hint', key: 'uploadDropzoneHint' as const },
+                { label: 'Attached File Default Name', key: 'attachedFileDefault' as const },
+                { label: 'Remove Attachment Button Label', key: 'removeBtnLabel' as const },
+              ].map((item) => (
+                <div key={item.key}>
+                  <label className="block text-[11px] font-bold text-muted-foreground mb-1">{item.label}</label>
+                  <input
+                    type="text"
+                    value={(texts[item.key] as string) || ''}
+                    onChange={(e) =>
+                      onChange({ ...value, texts: { ...texts, [item.key]: e.target.value } })
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-card border border-border text-xs text-foreground"
                   />
                 </div>

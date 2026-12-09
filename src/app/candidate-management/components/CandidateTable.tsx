@@ -34,7 +34,9 @@ import {
   Smartphone,
   Zap,
   Layers,
-  RefreshCw
+  RefreshCw,
+  Ban,
+  ShieldCheck
 } from 'lucide-react';
 import { 
   Candidate, 
@@ -110,6 +112,8 @@ export default function CandidateTable() {
   const [quickParallelPhone, setQuickParallelPhone] = useState('');
   const [isSendingQuickParallel, setIsSendingQuickParallel] = useState(false);
   const [multiOutreachRecipients, setMultiOutreachRecipients] = useState<Candidate[] | null>(null);
+  const [suspendConfirm, setSuspendConfirm] = useState<{ candidate: Candidate; suspend: boolean } | null>(null);
+  const [suspendBusy, setSuspendBusy] = useState(false);
 
   // Subscribe to real-time updates from Firestore
   useEffect(() => {
@@ -415,6 +419,62 @@ export default function CandidateTable() {
     } : c));
     setActionMenuOpen(null);
     showToast('Status updated successfully', `Stage changed to ${newLifecycle.toUpperCase()}`, 'success');
+  };
+
+  const handleConfirmSuspend = async () => {
+    if (!suspendConfirm) return;
+    const { candidate, suspend } = suspendConfirm;
+    setSuspendBusy(true);
+    try {
+      const res = await fetch('/api/admin/astrologers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: suspend ? 'suspend' : 'unsuspend',
+          astrologerId: candidate.id,
+          ...(suspend ? { reason: 'Suspended by admin via Candidate Management' } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 404) {
+        throw new Error(data?.error || `Failed to ${suspend ? 'suspend' : 'restore'} astrologer`);
+      }
+
+      const nextLifecycle = suspend ? 'suspended' : 'probation';
+      const nextAppStatus = suspend ? 'Suspended' : 'Approved';
+      try {
+        await updateCandidateStatus(candidate.id, {
+          lifecycleStatus: nextLifecycle,
+          applicationStatus: nextAppStatus,
+        });
+      } catch (_e) {}
+
+      setCandidates((prev) =>
+        prev.map((c) =>
+          c.id === candidate.id
+            ? ({
+                ...c,
+                lifecycleStatus: nextLifecycle,
+                applicationStatus: nextAppStatus,
+                isSuspended: suspend,
+              } as Candidate)
+            : c
+        )
+      );
+      setActionMenuOpen(null);
+      setSuspendConfirm(null);
+      showToast(
+        suspend ? 'Astrologer Suspended' : 'Astrologer Restored',
+        suspend
+          ? `${candidate.name} has been suspended and taken offline.`
+          : `${candidate.name}'s access has been restored.`,
+        suspend ? 'info' : 'success'
+      );
+    } catch (err: any) {
+      showToast('Action Failed', err?.message || 'Unable to update suspension status.', 'error');
+    } finally {
+      setSuspendBusy(false);
+    }
   };
 
   // Live AI Qualification with GPT-4o
@@ -1569,64 +1629,119 @@ export default function CandidateTable() {
                               >
                                 <MoreHorizontal size={14} />
                               </button>
-                              {actionMenuOpen === candidate.id && (
-                                <div className="absolute right-0 top-full mt-1 w-56 card-elevated z-30 py-1 animate-slide-up text-xs shadow-xl">
-                                  <button 
-                                    onClick={() => { setProfileCandidate(candidate); setActionMenuOpen(null); }}
-                                    className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground font-medium"
-                                  >
-                                    <Eye size={13} className="text-primary" />
-                                    View Full Profile & History
-                                  </button>
-                                  <Link 
-                                    href={`/human-review-module?id=${candidate.id}`}
-                                    onClick={() => setActionMenuOpen(null)}
-                                    className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground font-medium"
-                                  >
-                                    <Sparkles size={13} className="text-accent" />
-                                    Review 360° in Workspace
-                                  </Link>
-                                  {hasBoth && (
-                                    <button 
-                                      onClick={() => { handleOpenQuickParallel(candidate); setActionMenuOpen(null); }}
-                                      className="w-full text-left px-3 py-2 hover:bg-amber-50 dark:hover:bg-amber-950/40 flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold"
-                                    >
-                                      <Zap size={13} className="fill-amber-500 text-amber-500" />
-                                      ⚡ 1-Click Parallel Send (Mail + SMS)
-                                    </button>
-                                  )}
-                                  <div className="border-t border-border my-1" />
-                                  <button 
-                                    onClick={() => handleStatusChange(candidate.id, 'screening')}
-                                    className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground"
-                                  >
-                                    <Check size={13} className="text-blue-600" />
-                                    Advance to Screening
-                                  </button>
-                                  <button 
-                                    onClick={() => handleStatusChange(candidate.id, 'human-review')}
-                                    className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground"
-                                  >
-                                    <UserCheck size={13} className="text-purple-600" />
-                                    Send to Human Review
-                                  </button>
-                                  <button 
-                                    onClick={() => handleStatusChange(candidate.id, 'probation')}
-                                    className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground"
-                                  >
-                                    <CheckCircle2 size={13} className="text-emerald-600" />
-                                    Approve for Probation
-                                  </button>
-                                  <div className="border-t border-border my-1" />
-                                  <button 
-                                    onClick={() => handleDelete(candidate.id)}
-                                    className="w-full text-left px-3 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-700 dark:text-rose-400"
-                                  >
-                                    <Trash2 size={13} />
-                                    Remove Candidate
-                                  </button>
-                                </div>
-                              )}
+                              {actionMenuOpen === candidate.id && (() => {
+                                const lc = String(candidate.lifecycleStatus || '').toLowerCase();
+                                const appSt = String(candidate.applicationStatus || '').toLowerCase();
+                                const isSuspended =
+                                  Boolean((candidate as any).isSuspended) ||
+                                  lc === 'suspended' ||
+                                  appSt === 'suspended';
+                                const isApproved =
+                                  !isSuspended &&
+                                  (['probation', 'verified', 'approved', 'full_time'].includes(lc) ||
+                                    appSt === 'approved');
+
+                                return (
+                                  <>
+                                    <div
+                                      className="fixed inset-0 z-20"
+                                      onClick={() => setActionMenuOpen(null)}
+                                    />
+                                    <div className="absolute right-0 top-full mt-1 w-56 card-elevated z-30 py-1 animate-slide-up text-xs shadow-xl">
+                                      <button
+                                        onClick={() => { setProfileCandidate(candidate); setActionMenuOpen(null); }}
+                                        className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground font-medium"
+                                      >
+                                        <Eye size={13} className="text-primary" />
+                                        View Full Profile & History
+                                      </button>
+                                      <Link
+                                        href={`/human-review-module?id=${candidate.id}`}
+                                        onClick={() => setActionMenuOpen(null)}
+                                        className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground font-medium"
+                                      >
+                                        <Sparkles size={13} className="text-accent" />
+                                        Review 360° in Workspace
+                                      </Link>
+                                      {hasBoth && !isApproved && !isSuspended && (
+                                        <button
+                                          onClick={() => { handleOpenQuickParallel(candidate); setActionMenuOpen(null); }}
+                                          className="w-full text-left px-3 py-2 hover:bg-amber-50 dark:hover:bg-amber-950/40 flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold"
+                                        >
+                                          <Zap size={13} className="fill-amber-500 text-amber-500" />
+                                          ⚡ 1-Click Parallel Send (Mail + SMS)
+                                        </button>
+                                      )}
+                                      <div className="border-t border-border my-1" />
+                                      {isApproved ? (
+                                        <button
+                                          onClick={() => {
+                                            setActionMenuOpen(null);
+                                            setSuspendConfirm({ candidate, suspend: true });
+                                          }}
+                                          className="w-full text-left px-3 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-700 dark:text-rose-400 font-medium"
+                                        >
+                                          <Ban size={13} />
+                                          Suspend Astrologer
+                                        </button>
+                                      ) : isSuspended ? (
+                                        <>
+                                          <button
+                                            onClick={() => {
+                                              setActionMenuOpen(null);
+                                              setSuspendConfirm({ candidate, suspend: false });
+                                            }}
+                                            className="w-full text-left px-3 py-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-medium"
+                                          >
+                                            <ShieldCheck size={13} />
+                                            Unsuspend &amp; Restore
+                                          </button>
+                                          <div className="border-t border-border my-1" />
+                                          <button
+                                            onClick={() => handleDelete(candidate.id)}
+                                            className="w-full text-left px-3 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-700 dark:text-rose-400"
+                                          >
+                                            <Trash2 size={13} />
+                                            Remove Candidate
+                                          </button>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <button
+                                            onClick={() => handleStatusChange(candidate.id, 'screening')}
+                                            className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground"
+                                          >
+                                            <Check size={13} className="text-blue-600" />
+                                            Advance to Screening
+                                          </button>
+                                          <button
+                                            onClick={() => handleStatusChange(candidate.id, 'human-review')}
+                                            className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground"
+                                          >
+                                            <UserCheck size={13} className="text-purple-600" />
+                                            Send to Human Review
+                                          </button>
+                                          <button
+                                            onClick={() => handleStatusChange(candidate.id, 'probation')}
+                                            className="w-full text-left px-3 py-2 hover:bg-muted flex items-center gap-2 text-foreground"
+                                          >
+                                            <CheckCircle2 size={13} className="text-emerald-600" />
+                                            Approve for Probation
+                                          </button>
+                                          <div className="border-t border-border my-1" />
+                                          <button
+                                            onClick={() => handleDelete(candidate.id)}
+                                            className="w-full text-left px-3 py-2 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-700 dark:text-rose-400"
+                                          >
+                                            <Trash2 size={13} />
+                                            Remove Candidate
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </>
+                                );
+                              })()}
                             </div>
                           </div>
                         );
@@ -1969,6 +2084,27 @@ export default function CandidateTable() {
           }}
         />
       )}
+
+      {/* Suspend / Restore Confirmation Popup */}
+      <ConfirmModal
+        isOpen={Boolean(suspendConfirm)}
+        onClose={() => { if (!suspendBusy) setSuspendConfirm(null); }}
+        onConfirm={handleConfirmSuspend}
+        confirmLoading={suspendBusy}
+        variant={suspendConfirm?.suspend ? 'danger' : 'primary'}
+        title={
+          suspendConfirm?.suspend
+            ? `Suspend ${suspendConfirm.candidate.name}?`
+            : `Restore ${suspendConfirm?.candidate.name || 'Astrologer'}?`
+        }
+        description={
+          suspendConfirm?.suspend
+            ? 'Suspending this astrologer will immediately revoke panel access, take them offline from customer listings, and mark their onboarding profile as Suspended.'
+            : 'Restoring this astrologer will lift the suspension and return their account to active probation status.'
+        }
+        confirmText={suspendConfirm?.suspend ? 'Yes, Suspend' : 'Restore Access'}
+        cancelText="Cancel"
+      />
     </div>
   );
 }

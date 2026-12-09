@@ -231,9 +231,10 @@ export default function CallPage() {
           !rawAppId ||
           !serverSecret ||
           rawAppId === '123456789' ||
+          rawAppId === '1951519898' ||
           serverSecret === 'PLACEHOLDER_SECRET'
         ) {
-          triggerWebRtcFallback('Missing ZegoCloud credentials');
+          triggerWebRtcFallback('ZegoCloud AppID unconfigured or retired (switching to direct WebRTC)');
           return;
         }
 

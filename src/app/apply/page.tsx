@@ -243,6 +243,20 @@ function CandidateApplyPortal() {
   const [customValues, setCustomValues] = useState<Record<string, any>>({});
   const [uploadingCustomFieldId, setUploadingCustomFieldId] = useState<string | null>(null);
 
+  const defaultDeclarations = DEFAULT_APP_SCREENS_CMS.astrologerApply.texts.declarations || [];
+  const declarationItems =
+    cmsApply.texts?.declarations && cmsApply.texts.declarations.length > 0
+      ? cmsApply.texts.declarations
+      : defaultDeclarations;
+  const [acceptedDeclarations, setAcceptedDeclarations] = useState<boolean[]>(() =>
+    defaultDeclarations.map(() => false)
+  );
+  const [declarationError, setDeclarationError] = useState(false);
+
+  useEffect(() => {
+    setAcceptedDeclarations((prev) => declarationItems.map((_, idx) => Boolean(prev[idx])));
+  }, [declarationItems.length]);
+
   useEffect(() => {
     let isMounted = true;
     fetch(`/api/app-dynamic/screens-config?section=astrologerApply&_t=${Date.now()}`, {
@@ -935,6 +949,8 @@ function CandidateApplyPortal() {
         supportingDocuments: otherDocuments,
         customFields: customFieldsPayload,
         customFieldMap: customValues,
+        declarationsAccepted: acceptedDeclarations.every(Boolean),
+        acceptedDeclarations: declarationItems.filter((_, idx) => acceptedDeclarations[idx]),
         languages: finalLanguages,
         assessmentLanguage,
         preferredAssessmentLanguage: assessmentLanguage,
@@ -1079,6 +1095,12 @@ function CandidateApplyPortal() {
           }
         }
       }
+    }
+
+    if (declarationItems.length > 0 && acceptedDeclarations.some((v) => !v)) {
+      setDeclarationError(true);
+      alert(cmsApply.texts?.declarationErrorText || 'Accept all six declarations to continue');
+      return;
     }
 
     await submitDirectApplication();
@@ -1969,7 +1991,7 @@ function CandidateApplyPortal() {
                               </div>
                               <div>
                                 <label className="text-2xs text-muted-foreground font-medium block mb-1">
-                                  PAN Number (10 Characters){reqStar}
+                                  {cmsApply.texts?.panNumberLabel || 'PAN Number (10 Characters)'}{reqStar}
                                 </label>
                                 <input
                                   type="text"
@@ -2018,10 +2040,10 @@ function CandidateApplyPortal() {
                                       <Upload size={16} />
                                     </div>
                                     <p className="text-xs font-semibold text-foreground text-center">
-                                      {isUploadingPan ? 'Processing file...' : 'Upload PAN Card Photo'}
+                                      {isUploadingPan ? 'Processing file...' : (cmsApply.texts?.panUploadPrompt || 'Upload PAN Card Photo')}
                                     </p>
                                     <p className="text-3xs text-muted-foreground mt-0.5 text-center">
-                                      JPG, PNG, WEBP, or PDF (Max 10MB)
+                                      {cmsApply.texts?.panUploadHint || 'JPG, PNG, WEBP, or PDF (Max 10MB)'}
                                     </p>
                                     <input
                                       type="file"
@@ -2046,7 +2068,7 @@ function CandidateApplyPortal() {
                                   {field.label}{reqStar}
                                 </label>
                                 <span className="text-2xs font-semibold px-2.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">
-                                  {field.badgeText || 'Optional'}
+                                  {field.badgeText || cmsApply.texts?.optionalBadge || 'Optional'}
                                 </span>
                               </div>
                               {field.helperText ? (
@@ -2239,13 +2261,13 @@ function CandidateApplyPortal() {
                                 </span>
                                 <ChevronDown size={14} className={`flex-shrink-0 text-muted-foreground transition-transform duration-150 ${specOpen ? 'rotate-180 text-primary' : ''}`} />
                               </button>
-                              {specialisations.includes('Other') && (
+                                  {specialisations.includes('Other') && (
                                 <div className="mt-2.5">
                                   <input
                                     type="text"
                                     value={otherSpecialisation}
                                     onChange={(e) => setOtherSpecialisation(e.target.value)}
-                                    placeholder="Please specify other specialisation (e.g. Graphology, Western Astrology)..."
+                                    placeholder={cmsApply.texts?.otherSpecPlaceholder || 'Please specify other specialisation (e.g. Graphology, Western Astrology)...'}
                                     className="input-field text-sm w-full"
                                   />
                                 </div>
@@ -2278,7 +2300,7 @@ function CandidateApplyPortal() {
                               >
                                 <span className={strongestConsultationAreas.length === 0 ? 'text-muted-foreground' : 'text-foreground font-medium'}>
                                   {strongestConsultationAreas.length > 0
-                                    ? `${strongestConsultationAreas.length} Remedy Area(s) Selected`
+                                    ? `${strongestConsultationAreas.length} ${cmsApply.texts?.remedyAreasCountSuffix || 'Remedy Area(s) Selected'}`
                                     : (field.placeholder || 'Select Ashtadigbandhana Remedies...')}
                                 </span>
                                 <ChevronDown size={14} className={`flex-shrink-0 text-muted-foreground transition-transform duration-150 ${areaOpen ? 'rotate-180 text-primary' : ''}`} />
@@ -2413,7 +2435,7 @@ function CandidateApplyPortal() {
                                 onChange={(e) => setCustomValues((p) => ({ ...p, [field.id]: e.target.value }))}
                                 className="input-field text-sm"
                               >
-                                <option value="">{field.placeholder || 'Select an option...'}</option>
+                                <option value="">{field.placeholder || cmsApply.texts?.selectOptionPlaceholder || 'Select an option...'}</option>
                                 {opts.map((opt) => (
                                   <option key={opt} value={opt}>{opt}</option>
                                 ))}
@@ -2534,6 +2556,83 @@ function CandidateApplyPortal() {
                 );
               })}
 
+            {declarationItems.length > 0 && (
+              <div
+                className={`p-5 rounded-2xl border space-y-3 transition-colors ${
+                  declarationError
+                    ? 'bg-red-50/80 dark:bg-red-950/30 border-red-400'
+                    : acceptedDeclarations.every(Boolean)
+                    ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-400/60'
+                    : 'bg-card border-border'
+                }`}
+              >
+                <h3 className="text-base font-extrabold text-foreground">
+                  {cmsApply.texts?.declarationTitle || 'Astrologer Declaration & Acceptance'}
+                </h3>
+
+                <div className="space-y-2.5">
+                  {declarationItems.map((declText, dIdx) => {
+                    const isChecked = Boolean(acceptedDeclarations[dIdx]);
+                    return (
+                      <label
+                        key={`decl-${dIdx}`}
+                        className="flex items-start gap-3 cursor-pointer select-none py-0.5"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => {
+                            setAcceptedDeclarations((prev) => {
+                              const next = [...prev];
+                              next[dIdx] = !next[dIdx];
+                              if (next.every(Boolean)) {
+                                setDeclarationError(false);
+                              }
+                              return next;
+                            });
+                          }}
+                          className="mt-0.5 w-4 h-4 rounded accent-[#713B32] shrink-0 cursor-pointer"
+                        />
+                        <span className="text-xs sm:text-sm text-foreground leading-relaxed">
+                          {declText}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {!acceptedDeclarations.every(Boolean) && (
+                  <p
+                    className={`text-xs pt-1 ${
+                      declarationError
+                        ? 'text-red-600 dark:text-red-400 font-bold'
+                        : 'text-red-800/80 dark:text-red-300/80 font-medium'
+                    }`}
+                  >
+                    {cmsApply.texts?.declarationErrorText || 'Accept all six declarations to continue'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <p className="text-xs text-muted-foreground text-center pt-1">
+              {cmsApply.texts?.consentPrefix || "By continuing, you agree to AstroParihar's"}{' '}
+              <Link
+                href="/terms"
+                className="text-primary font-semibold underline hover:opacity-80"
+              >
+                {cmsApply.texts?.termsLabel || 'Terms of Service'}
+              </Link>{' '}
+              {cmsApply.texts?.consentAnd || 'and'}{' '}
+              <Link
+                href="/privacy"
+                className="text-primary font-semibold underline hover:opacity-80"
+              >
+                {cmsApply.texts?.privacyLabel || 'Privacy Policy'}
+              </Link>
+              .
+            </p>
+
             <div className="flex justify-end pt-4 border-t border-border">
               <button
                 type="submit"
@@ -2564,7 +2663,7 @@ function CandidateApplyPortal() {
           >
             <div style={{ background: '#ffffff', borderRadius: '12px', overflow: 'hidden', border: '1px solid #e5e7eb', boxShadow: '0 20px 60px rgba(0,0,0,0.18)' }}>
               <div style={{ padding: '8px 12px', borderBottom: '1px solid #f3f4f6', background: '#f9fafb' }}>
-                <p style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280' }}>SELECT ALL THAT APPLY</p>
+                <p style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280' }}>{cmsApply.texts?.selectAllApplyHint || 'SELECT ALL THAT APPLY'}</p>
               </div>
               <div style={{ maxHeight: '340px', overflowY: 'auto', padding: '6px' }}>
                 {(cmsApply.specialisations?.length
@@ -2607,11 +2706,11 @@ function CandidateApplyPortal() {
               {specialisations.includes('Other') && (
                 <div style={{ padding: '8px 12px', borderTop: '1px solid #f3f4f6', background: '#fffbeb' }}>
                   <label style={{ fontSize: '11px', fontWeight: '600', color: '#92400e', display: 'block', marginBottom: '4px' }}>
-                    Specify Other Specialisation:
+                    {cmsApply.texts?.otherSpecLabel || 'Specify Other Specialisation:'}
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Graphology, Western Astrology..."
+                    placeholder={cmsApply.texts?.otherSpecPlaceholder || 'e.g. Graphology, Western Astrology...'}
                     value={otherSpecialisation}
                     onChange={e => {
                       setOtherSpecialisation(e.target.value);
@@ -2623,7 +2722,7 @@ function CandidateApplyPortal() {
               )}
               <div style={{ padding: '8px 12px', borderTop: '1px solid #f3f4f6', display: 'flex', justifyContent: 'flex-end' }}>
                 <button type="button" onClick={() => setSpecOpen(false)}
-                  style={{ fontSize: '12px', fontWeight: '600', color: '#b45309', padding: '4px 12px', borderRadius: '6px', border: 'none', background: '#fef3ee', cursor: 'pointer' }}>Done ✓</button>
+                  style={{ fontSize: '12px', fontWeight: '600', color: '#b45309', padding: '4px 12px', borderRadius: '6px', border: 'none', background: '#fef3ee', cursor: 'pointer' }}>{cmsApply.texts?.doneBtnLabel || 'Done ✓'}</button>
               </div>
             </div>
           </div>,
@@ -2677,7 +2776,7 @@ function CandidateApplyPortal() {
               </div>
               <div style={{ padding: '8px 12px', borderTop: '1px solid #f3f4f6', display: 'flex', justifyContent: 'flex-end' }}>
                 <button type="button" onClick={() => setAreaOpen(false)}
-                  style={{ fontSize: '12px', fontWeight: '600', color: '#b45309', padding: '4px 12px', borderRadius: '6px', border: 'none', background: '#fef3ee', cursor: 'pointer' }}>Done ✓</button>
+                  style={{ fontSize: '12px', fontWeight: '600', color: '#b45309', padding: '4px 12px', borderRadius: '6px', border: 'none', background: '#fef3ee', cursor: 'pointer' }}>{cmsApply.texts?.doneBtnLabel || 'Done ✓'}</button>
               </div>
             </div>
           </div>,
@@ -2707,15 +2806,15 @@ function CandidateApplyPortal() {
                   );
                 })}
                 <div style={{ borderTop: '1px solid #f3f4f6', marginTop: '4px', padding: '8px 12px' }}>
-                  <div style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280', marginBottom: '6px' }}>OTHER LANGUAGE</div>
+                  <div style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280', marginBottom: '6px' }}>{cmsApply.texts?.otherLangLabel || 'OTHER LANGUAGE'}</div>
                   <input type="text" value={otherLanguage} onChange={e => setOtherLanguage(e.target.value)}
-                    placeholder="e.g. Odia, Assamese, Punjabi..."
+                    placeholder={cmsApply.texts?.otherLangPlaceholder || 'e.g. Odia, Assamese, Punjabi...'}
                     style={{ width: '100%', padding: '6px 10px', fontSize: '13px', border: '1px solid #d1d5db', borderRadius: '8px', outline: 'none', color: '#111827', background: '#fff', boxSizing: 'border-box' }} />
                 </div>
               </div>
               <div style={{ padding: '8px 12px', borderTop: '1px solid #f3f4f6', display: 'flex', justifyContent: 'flex-end' }}>
                 <button type="button" onClick={() => setLangOpen(false)}
-                  style={{ fontSize: '12px', fontWeight: '600', color: '#b45309', padding: '4px 12px', borderRadius: '6px', border: 'none', background: '#fef3ee', cursor: 'pointer' }}>Done ✓</button>
+                  style={{ fontSize: '12px', fontWeight: '600', color: '#b45309', padding: '4px 12px', borderRadius: '6px', border: 'none', background: '#fef3ee', cursor: 'pointer' }}>{cmsApply.texts?.doneBtnLabel || 'Done ✓'}</button>
               </div>
             </div>
           </div>,

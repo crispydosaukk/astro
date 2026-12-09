@@ -20,8 +20,23 @@ export default function ApplicationPipelineSummary({
   const assessment = candidates.filter(c => c.applicationStatus === 'Assessment Pending' || c.lifecycleStatus === 'assessment').length;
   const interview = candidates.filter(c => c.applicationStatus === 'Interview Pending' || c.lifecycleStatus === 'interview').length;
   const review = candidates.filter(c => c.applicationStatus === 'Human Review' || c.lifecycleStatus === 'human-review').length;
-  const approved = candidates.filter(c => c.applicationStatus === 'Approved' || c.lifecycleStatus === 'probation' || c.lifecycleStatus === 'verified').length;
-  const rejected = candidates.filter(c => c.applicationStatus === 'Rejected' || c.lifecycleStatus === 'rejected').length;
+  const approved = candidates.filter(
+    c =>
+      c.lifecycleStatus !== 'suspended' &&
+      c.applicationStatus !== 'Suspended' &&
+      !(c as any).isSuspended &&
+      (c.applicationStatus === 'Approved' ||
+        c.lifecycleStatus === 'probation' ||
+        c.lifecycleStatus === 'verified' ||
+        c.lifecycleStatus === 'approved' ||
+        c.lifecycleStatus === 'full_time')
+  ).length;
+  const rejected = candidates.filter(
+    c =>
+      c.lifecycleStatus !== 'suspended' &&
+      c.applicationStatus !== 'Suspended' &&
+      (c.applicationStatus === 'Rejected' || c.lifecycleStatus === 'rejected')
+  ).length;
 
   const total = candidates.length;
 

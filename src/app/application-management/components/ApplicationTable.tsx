@@ -1,23 +1,78 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import StatusBadge from '@/components/ui/StatusBadge';
 import AIScoreBadge from '@/components/ui/AIScoreBadge';
-import { Eye, UserCheck, MoreHorizontal, ChevronLeft, ChevronRight, CheckCircle2, XCircle, Clock, AlertCircle } from 'lucide-react';
+import ConfirmModal from '@/components/ui/ConfirmModal';
+import {
+  Eye,
+  UserCheck,
+  MoreHorizontal,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  AlertCircle,
+  Ban,
+  ShieldCheck,
+} from 'lucide-react';
 import { Candidate } from '@/lib/firebase/candidateService';
 
 interface ApplicationTableProps {
   candidates: Candidate[];
   onUpdateStatus: (id: string, newLifecycle: string, newAppStatus: string) => Promise<void>;
+  onSuspendToggle?: (cand: Candidate, suspend: boolean) => Promise<void>;
 }
 
-export default function ApplicationTable({ candidates, onUpdateStatus }: ApplicationTableProps) {
+export default function ApplicationTable({
+  candidates,
+  onUpdateStatus,
+  onSuspendToggle,
+}: ApplicationTableProps) {
   const [page, setPage] = useState(1);
   const [actionOpen, setActionOpen] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    candidate: Candidate;
+    action: 'suspend' | 'unsuspend' | 'reject';
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
   const perPage = 8;
   const totalPages = Math.max(1, Math.ceil(candidates.length / perPage));
-  const paginated = candidates.slice((page - 1) * perPage, page * perPage);
+  const safePage = Math.min(page, totalPages);
+  const paginated = candidates.slice((safePage - 1) * perPage, safePage * perPage);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
+  const handleConfirmAction = async () => {
+    if (!confirmState) return;
+    setConfirmBusy(true);
+    try {
+      const { candidate, action } = confirmState;
+      if (action === 'suspend') {
+        if (onSuspendToggle) {
+          await onSuspendToggle(candidate, true);
+        } else {
+          await onUpdateStatus(candidate.id, 'suspended', 'Suspended');
+        }
+      } else if (action === 'unsuspend') {
+        if (onSuspendToggle) {
+          await onSuspendToggle(candidate, false);
+        } else {
+          await onUpdateStatus(candidate.id, 'probation', 'Approved');
+        }
+      } else if (action === 'reject') {
+        await onUpdateStatus(candidate.id, 'rejected', 'Rejected');
+      }
+      setConfirmState(null);
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
 
   const getDocStatus = (c: Candidate) => {
     if (c.lifecycleStatus === 'verified' || c.lifecycleStatus === 'probation') return 'Verified';
@@ -82,13 +137,34 @@ export default function ApplicationTable({ candidates, onUpdateStatus }: Applica
                 const interviewStatus = getInterviewStatus(cand);
                 const appId = `AP-2026-${cand.id.replace(/[^0-9]/g, '').padStart(4, '0').slice(-4) || '0101'}`;
                 const profileCompletion = cand.lifecycleStatus === 'verified' ? 100 : cand.aiScore >= 80 ? 95 : 80;
-                const statusLabel = cand.applicationStatus || (
-                  cand.lifecycleStatus === 'human-review' ? 'Human Review' :
-                  cand.lifecycleStatus === 'screening' ? 'Under Screening' :
-                  cand.lifecycleStatus === 'probation' ? 'Approved' :
-                  cand.lifecycleStatus === 'verified' ? 'Approved' :
-                  cand.lifecycleStatus === 'rejected' ? 'Rejected' : 'Submitted'
-                );
+                const rawLifecycle = String(cand.lifecycleStatus || '').toLowerCase().trim();
+                const rawAppStatus = String(cand.applicationStatus || '').toLowerCase().trim();
+                const isSuspended =
+                  rawLifecycle === 'suspended' ||
+                  rawAppStatus === 'suspended' ||
+                  Boolean((cand as any).isSuspended);
+                const isApproved =
+                  !isSuspended &&
+                  (rawLifecycle === 'probation' ||
+                    rawLifecycle === 'verified' ||
+                    rawLifecycle === 'approved' ||
+                    rawLifecycle === 'full_time' ||
+                    rawAppStatus === 'approved' ||
+                    rawAppStatus === 'full-time active');
+                const isRejected =
+                  !isSuspended &&
+                  !isApproved &&
+                  (rawLifecycle === 'rejected' ||
+                    rawAppStatus === 'rejected' ||
+                    rawAppStatus === 'declined');
+                const statusLabel = isSuspended
+                  ? 'Suspended'
+                  : cand.applicationStatus || (
+                      rawLifecycle === 'human-review' ? 'Human Review' :
+                      rawLifecycle === 'screening' ? 'Under Screening' :
+                      isApproved ? 'Approved' :
+                      isRejected ? 'Rejected' : 'Submitted'
+                    );
 
                 return (
                   <tr key={cand.id} className="table-row group">
@@ -236,35 +312,85 @@ export default function ApplicationTable({ candidates, onUpdateStatus }: Applica
                             <MoreHorizontal size={14} />
                           </button>
                           {actionOpen === cand.id && (
-                            <div className="absolute right-0 top-full mt-1 w-48 card-elevated z-20 py-1 shadow-lg animate-slide-up text-left">
-                              <Link 
-                                href={`/human-review-module?id=${cand.id}`} 
-                                className="w-full text-left px-3 py-2 text-xs hover:bg-muted flex items-center gap-2 text-foreground font-medium"
-                              >
-                                <Eye size={12} />
-                                Review 360° in Workspace
-                              </Link>
-                              <button 
-                                onClick={async () => {
-                                  setActionOpen(null);
-                                  await onUpdateStatus(cand.id, 'probation', 'Approved');
-                                }}
-                                className="w-full text-left px-3 py-2 text-xs hover:bg-green-50 flex items-center gap-2 text-green-700"
-                              >
-                                <CheckCircle2 size={12} />
-                                Approve for Probation
-                              </button>
-                              <button 
-                                onClick={async () => {
-                                  setActionOpen(null);
-                                  await onUpdateStatus(cand.id, 'rejected', 'Rejected');
-                                }}
-                                className="w-full text-left px-3 py-2 text-xs hover:bg-red-50 flex items-center gap-2 text-red-700"
-                              >
-                                <XCircle size={12} />
-                                Reject Application
-                              </button>
-                            </div>
+                            <>
+                              <div
+                                className="fixed inset-0 z-10"
+                                onClick={() => setActionOpen(null)}
+                              />
+                              <div className="absolute right-0 top-full mt-1 w-52 card-elevated z-20 py-1.5 shadow-xl animate-slide-up text-left">
+                                <Link
+                                  href={`/human-review-module?id=${cand.id}`}
+                                  onClick={() => setActionOpen(null)}
+                                  className="w-full text-left px-3 py-2 text-xs hover:bg-muted flex items-center gap-2 text-foreground font-medium"
+                                >
+                                  <Eye size={12} />
+                                  Review 360° in Workspace
+                                </Link>
+
+                                {isSuspended ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActionOpen(null);
+                                      setConfirmState({ candidate: cand, action: 'unsuspend' });
+                                    }}
+                                    className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-semibold"
+                                  >
+                                    <ShieldCheck size={12} />
+                                    Unsuspend &amp; Restore
+                                  </button>
+                                ) : isApproved ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActionOpen(null);
+                                      setConfirmState({ candidate: cand, action: 'suspend' });
+                                    }}
+                                    className="w-full text-left px-3 py-2 text-xs hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-700 dark:text-rose-400 font-semibold"
+                                  >
+                                    <Ban size={12} />
+                                    Suspend Astrologer
+                                  </button>
+                                ) : isRejected ? (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      setActionOpen(null);
+                                      await onUpdateStatus(cand.id, 'probation', 'Approved');
+                                    }}
+                                    className="w-full text-left px-3 py-2 text-xs hover:bg-green-50 dark:hover:bg-green-950/40 flex items-center gap-2 text-green-700 dark:text-green-300 font-semibold"
+                                  >
+                                    <CheckCircle2 size={12} />
+                                    Approve for Probation
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        setActionOpen(null);
+                                        await onUpdateStatus(cand.id, 'probation', 'Approved');
+                                      }}
+                                      className="w-full text-left px-3 py-2 text-xs hover:bg-green-50 dark:hover:bg-green-950/40 flex items-center gap-2 text-green-700 dark:text-green-300 font-semibold"
+                                    >
+                                      <CheckCircle2 size={12} />
+                                      Approve for Probation
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActionOpen(null);
+                                        setConfirmState({ candidate: cand, action: 'reject' });
+                                      }}
+                                      className="w-full text-left px-3 py-2 text-xs hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center gap-2 text-red-700 dark:text-red-400 font-semibold"
+                                    >
+                                      <XCircle size={12} />
+                                      Reject Application
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </>
                           )}
                         </div>
                       </div>
@@ -302,13 +428,50 @@ export default function ApplicationTable({ candidates, onUpdateStatus }: Applica
           ))}
           <button 
             onClick={() => setPage(p => Math.min(totalPages, p + 1))} 
-            disabled={page === totalPages} 
+            disabled={safePage >= totalPages} 
             className="btn-ghost p-1.5 disabled:opacity-40"
           >
             <ChevronRight size={15} />
           </button>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(confirmState)}
+        onClose={() => {
+          if (!confirmBusy) setConfirmState(null);
+        }}
+        onConfirm={handleConfirmAction}
+        confirmLoading={confirmBusy}
+        variant={
+          confirmState?.action === 'unsuspend'
+            ? 'primary'
+            : confirmState?.action === 'suspend'
+            ? 'danger'
+            : 'warning'
+        }
+        title={
+          confirmState?.action === 'suspend'
+            ? 'Suspend Astrologer?'
+            : confirmState?.action === 'unsuspend'
+            ? 'Restore Astrologer Access?'
+            : 'Reject Application?'
+        }
+        description={
+          confirmState?.action === 'suspend'
+            ? `Are you sure you want to suspend ${confirmState?.candidate?.name || 'this astrologer'}? They will be taken offline immediately, hidden from the website & mobile app, and locked out of their Astrologer Dashboard.`
+            : confirmState?.action === 'unsuspend'
+            ? `Restore ${confirmState?.candidate?.name || 'this astrologer'} to active probation status and re-enable their Astrologer Portal & directory listing?`
+            : `Are you sure you want to reject the application for ${confirmState?.candidate?.name || 'this candidate'}?`
+        }
+        confirmText={
+          confirmState?.action === 'suspend'
+            ? 'Yes, Suspend'
+            : confirmState?.action === 'unsuspend'
+            ? 'Restore Access'
+            : 'Yes, Reject'
+        }
+      />
     </div>
   );
 }

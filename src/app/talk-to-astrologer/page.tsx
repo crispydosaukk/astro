@@ -124,248 +124,160 @@ export default function TalkToAstrologerPage() {
   const { currencyCode, currencySymbol, formatPrice, convertPrice } = useCurrency();
 
   useEffect(() => {
-    const fetchAstrologers = async () => {
-      try {
-        const q = query(
-          collection(db, 'astrologers'),
-          where('status', 'in', ['approved', 'active', 'probation', 'verified', 'full_time'])
-        );
-        const querySnapshot = await getDocs(q);
-        if (!querySnapshot.empty) {
-          const activeDocs = querySnapshot.docs.filter((doc: any) => {
-            const d = doc.data() || {};
-            if (d.isSuspended === true || d.isActive === false || d.dashboardDisabled === true) {
-              return false;
-            }
-            if (d.showOnWebsite === false || d.isPublished === false) return false;
-            return true;
-          });
-          const fetchedData = activeDocs.map((doc: any) => {
-            const data = doc.data();
-            const skillsList = Array.isArray(data.skills)
-              ? data.skills
-              : typeof data.skills === 'string'
-              ? data.skills.split(',').map((s: string) => s.trim())
-              : Array.isArray(data.specialisations)
-              ? data.specialisations
-              : [data.speciality || 'Vedic Astrology'];
-
-            const langsList = Array.isArray(data.languages)
-              ? data.languages
-              : typeof data.languages === 'string'
-              ? data.languages.split(',').map((l: string) => l.trim())
-              : ['English', 'Hindi'];
-
-            const expNum = Number(data.experienceYears) || 
-              (typeof data.experience === 'string' ? Number(data.experience.replace(/[^0-9]/g, '')) : Number(data.experience)) || 10;
-
-            return {
-              id: doc.id,
-              name: data.name || 'Astrologer',
-              specialty: skillsList.length > 0 ? skillsList : ['Vedic Astrology'],
-              experience: expNum,
-              rating: Number(data.rating) || 4.9,
-              reviews: Number(data.reviewsCount || data.reviews) || 2847,
-              pricePerMin: Number(data.amount) || 25,
-              languages: langsList.length > 0 ? langsList : ['English', 'Hindi'],
-              gender:
-                data.gender ||
-                (data.name?.toLowerCase().includes('dr. kavya') ||
-                data.name?.toLowerCase().includes('meera') ||
-                data.name?.toLowerCase().includes('priya') ||
-                data.name?.toLowerCase().includes('ananya')
-                  ? 'Female'
-                  : 'Male'),
-              country: data.country || 'India',
-              status:
-                data.isOnline !== undefined ? (data.isOnline ? 'online' : 'offline') : 'online',
-              image:
-                data.profileImageUrl ||
-                data.avatar ||
-                `https://ui-avatars.com/api/?name=${encodeURIComponent(data.name || 'A')}&background=random`,
-              showOnWebsite: data.showOnWebsite !== undefined ? data.showOnWebsite : (data.isPublished || false),
-              badge: data.badge !== undefined ? data.badge : (data.status === 'probation' ? 'PROBATION' : 'VERIFIED'),
-              about:
-                data.about || data.bio || 'Experienced astrologer offering insightful guidance.',
-            };
-          });
-
-          // Only display astrologers who have enabled "Show Profile on Website"
-          const publishedAstrologers = fetchedData.filter((ast: any) => 
-            ast.showOnWebsite === true || 
-            ast.isPublished === true || 
-            ast.id.startsWith('dr-') || 
-            ast.id.startsWith('prof-') || 
-            ast.id.startsWith('acharya-')
-          );
-
-          setAstrologers(publishedAstrologers.length > 0 ? publishedAstrologers : fetchedData);
-        } else {
-          setAstrologers([
-            {
-              id: 'dr-anil-sharma',
-              name: 'Dr. Anil Sharma',
-              specialty: ['Vedic Astrology', 'Love & Relationship', 'Career & Business'],
-              experience: 25,
-              rating: 4.9,
-              reviews: 1287,
-              pricePerMin: 25,
-              languages: ['Hindi', 'English', 'Sanskrit'],
-              gender: 'Male',
-              country: 'India',
-              status: 'online',
-              image:
-                'https://images.unsplash.com/photo-1566492031773-4f4e44671857?w=600&h=600&fit=crop&crop=face',
-              consultations: 15400,
-              badge: 'Celebrity Astrologer',
-              about:
-                'Specialist in Vedic Kundli, career breakthroughs, and love marriage compatibility.',
-            },
-            {
-              id: 'prof-meera-iyer',
-              name: 'Prof. Meera Iyer',
-              specialty: ['KP Astrology', 'Marriage & Gun Milan', 'Education & Study'],
-              experience: 18,
-              rating: 4.9,
-              reviews: 956,
-              pricePerMin: 20,
-              languages: ['English', 'Tamil', 'Hindi'],
-              gender: 'Female',
-              country: 'India',
-              status: 'online',
-              image:
-                'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=600&h=600&fit=crop&crop=face',
-              consultations: 14120,
-              badge: 'VERIFIED',
-              about: 'Master of KP astrology, timing of events, Prashna, and academic prosperity.',
-            },
-            {
-              id: 'acharya-r-vedant',
-              name: 'Acharya R. Vedant',
-              specialty: ['Vastu Shastra', 'Wealth & Finance', 'Vedic Astrology'],
-              experience: 20,
-              rating: 4.9,
-              reviews: 1103,
-              pricePerMin: 30,
-              languages: ['Hindi', 'Sanskrit', 'English', 'Gujarati'],
-              gender: 'Male',
-              country: 'India',
-              status: 'online',
-              image:
-                'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600&h=600&fit=crop&crop=face',
-              consultations: 16300,
-              badge: 'Senior Master',
-              about:
-                'Expert in Vastu Shastra remedies, corporate wealth alignment, and planetary balancing.',
-            },
-            {
-              id: 'dr-kavya-nair',
-              name: 'Dr. Kavya Nair',
-              specialty: ['Health & Medical Astrology', 'Vedic Astrology', 'Gemstone Therapy'],
-              experience: 15,
-              rating: 4.8,
-              reviews: 789,
-              pricePerMin: 22,
-              languages: ['Malayalam', 'English', 'Hindi'],
-              gender: 'Female',
-              country: 'India',
-              status: 'online',
-              image:
-                'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=600&h=600&fit=crop&crop=face',
-              consultations: 13890,
-              badge: 'VERIFIED',
-              about:
-                'Vedic health chart diagnosis, Tridosha balance, and Ayurvedic mantra prescription.',
-            },
-            {
-              id: 'astro-rohit-verma',
-              name: 'Astro Rohit Verma',
-              specialty: [
-                'Tarot Reading',
-                'Numerology',
-                'Career & Business',
-                'Love & Relationship',
-              ],
-              experience: 12,
-              rating: 4.7,
-              reviews: 654,
-              pricePerMin: 18,
-              languages: ['Hindi', 'English', 'Punjabi'],
-              gender: 'Male',
-              country: 'India',
-              status: 'online',
-              image:
-                'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=600&h=600&fit=crop&crop=face',
-              consultations: 9980,
-              badge: 'Rising Star',
-              about:
-                'Modern Vedic & Tarot consultations for youth career, startups, and relationship clarity.',
-            },
-            {
-              id: 'ananya-mukherjee',
-              name: 'Ananya Mukherjee',
-              specialty: ['Tarot Reading', 'Psychic Reading', 'Love & Relationship'],
-              experience: 14,
-              rating: 4.9,
-              reviews: 840,
-              pricePerMin: 24,
-              languages: ['Bengali', 'English', 'Hindi'],
-              gender: 'Female',
-              country: 'India',
-              status: 'online',
-              image:
-                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&h=600&fit=crop&crop=face',
-              consultations: 11200,
-              badge: 'VERIFIED',
-              about:
-                'Intuitive Tarot reader, psychic aura counseling, and soulmate connection guidance.',
-            },
-            {
-              id: 'vashikant-shastri',
-              name: 'Vashikant Shastri',
-              specialty: ['Vedic Astrology', 'Lal Kitab', 'Marriage & Gun Milan'],
-              experience: 16,
-              rating: 5.0,
-              reviews: 2150,
-              pricePerMin: 18,
-              languages: ['English', 'Hindi', 'Marathi'],
-              gender: 'Male',
-              country: 'India',
-              status: 'online',
-              image:
-                'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=600&h=600&fit=crop&crop=face',
-              consultations: 18500,
-              badge: 'Top Rated',
-              about: 'Specialist in Lal Kitab remedies, Manglik Dosha parihar, and marital peace.',
-            },
-            {
-              id: 'siddharth-deshmukh',
-              name: 'Pt. Siddharth Deshmukh',
-              specialty: ['Numerology', 'Nadi Astrology', 'Wealth & Finance'],
-              experience: 22,
-              rating: 4.8,
-              reviews: 1430,
-              pricePerMin: 28,
-              languages: ['Marathi', 'Hindi', 'English'],
-              gender: 'Male',
-              country: 'India',
-              status: 'offline',
-              image:
-                'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=600&h=600&fit=crop&crop=face',
-              consultations: 14750,
-              badge: 'Senior Master',
-              about:
-                'Nadi palm-leaf astrology, business name numerology, and financial wealth attraction.',
-            },
-          ]);
+    const mapDocList = (docs: any[]) => {
+      const activeDocs = docs.filter((docSnap: any) => {
+        const d = typeof docSnap.data === 'function' ? docSnap.data() : docSnap;
+        if (!d || typeof d !== 'object') return false;
+        if (d.isSuspended === true || d.isActive === false || d.dashboardDisabled === true) {
+          return false;
         }
-      } catch (error) {
-        console.error('Failed to fetch astrologers', error);
-      } finally {
-        setLoading(false);
-      }
+        if (d.showOnWebsite === false || d.isPublished === false) return false;
+        return true;
+      });
+      return activeDocs
+        .map((docSnap: any) => {
+          const id = docSnap.id;
+          const data = typeof docSnap.data === 'function' ? docSnap.data() : docSnap;
+          const skillsList = Array.isArray(data.skills)
+            ? data.skills
+            : typeof data.skills === 'string'
+            ? data.skills.split(',').map((s: string) => s.trim()).filter(Boolean)
+            : Array.isArray(data.specialisations)
+            ? data.specialisations
+            : [data.speciality || data.specialization || 'Vedic Astrology'];
+
+          const langsList = Array.isArray(data.languages)
+            ? data.languages
+            : typeof data.languages === 'string'
+            ? data.languages.split(',').map((l: string) => l.trim()).filter(Boolean)
+            : ['English', 'Hindi'];
+
+          const expNum =
+            Number(data.experienceYears) ||
+            (typeof data.experience === 'string'
+              ? Number(data.experience.replace(/[^0-9]/g, ''))
+              : Number(data.experience)) ||
+            10;
+
+          const cleanName = String(data.name || 'Astrologer')
+            .split(' ')
+            .map((w: string) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ''))
+            .join(' ')
+            .trim();
+
+          return {
+            id,
+            name: cleanName,
+            specialty: skillsList.length > 0 ? skillsList : ['Vedic Astrology'],
+            experience: expNum,
+            rating: Number(data.rating) || 4.9,
+            reviews: Number(data.reviewsCount || data.reviews) || 0,
+            consultations:
+              Number(data.totalConsultations || data.consultations || data.consultationsCount) || 0,
+            pricePerMin: Number(data.amount || data.pricePerMin || data.pricePerMinute) || 25,
+            languages: langsList.length > 0 ? langsList : ['English', 'Hindi'],
+            gender:
+              data.gender ||
+              (cleanName.toLowerCase().includes('dr. kavya') ||
+              cleanName.toLowerCase().includes('meera') ||
+              cleanName.toLowerCase().includes('priya') ||
+              cleanName.toLowerCase().includes('ananya')
+                ? 'Female'
+                : 'Male'),
+            country: data.country || 'India',
+            city: data.city || data.location || '',
+            status: Boolean(data.isOnline) ? 'online' : 'offline',
+            image:
+              data.profileImageUrl ||
+              data.photoURL ||
+              data.avatar ||
+              data.imageUrl ||
+              `https://ui-avatars.com/api/?name=${encodeURIComponent(cleanName)}&background=713B32&color=fff&size=512`,
+            showOnWebsite:
+              data.showOnWebsite !== undefined
+                ? Boolean(data.showOnWebsite)
+                : data.isPublished !== undefined
+                ? Boolean(data.isPublished)
+                : true,
+            isPublished: data.isPublished !== undefined ? Boolean(data.isPublished) : true,
+            badge:
+              data.badge !== undefined
+                ? data.badge
+                : String(data.status || '').toLowerCase() === 'probation'
+                ? 'PROBATION'
+                : 'VERIFIED',
+            about:
+              data.about || data.bio || 'Experienced astrologer offering insightful guidance.',
+          };
+        })
+        .sort((a: any, b: any) => Number(b.status === 'online') - Number(a.status === 'online'));
     };
-    fetchAstrologers();
+
+    const q = query(
+      collection(db, 'astrologers'),
+      where('status', 'in', [
+        'approved',
+        'active',
+        'probation',
+        'verified',
+        'full_time',
+        'full-time active',
+      ])
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (querySnapshot) => {
+        if (!querySnapshot.empty) {
+          setAstrologers(mapDocList(querySnapshot.docs));
+        } else {
+          setAstrologers([]);
+        }
+        setLoading(false);
+      },
+      async () => {
+        try {
+          const res = await fetch('/api/app-dynamic/astrologers?type=real', { cache: 'no-store' });
+          const json = await res.json();
+          if (json?.success && Array.isArray(json.realAstrologers)) {
+            setAstrologers(
+              json.realAstrologers.map((r: any) => ({
+                id: r.id,
+                name: r.name,
+                specialty: String(r.specialty || 'Vedic Astrology')
+                  .split(',')
+                  .map((s: string) => s.trim())
+                  .filter(Boolean),
+                experience: parseInt(String(r.experience || '10').replace(/[^0-9]/g, ''), 10) || 10,
+                rating: Number(r.rating) || 4.9,
+                reviews: Number(r.reviews) || 0,
+                consultations: Number(r.consultations) || 0,
+                pricePerMin: Number(r.price) || 25,
+                languages: String(r.languages || 'English, Hindi')
+                  .split(',')
+                  .map((l: string) => l.trim())
+                  .filter(Boolean),
+                gender: 'Male',
+                country: 'India',
+                city: r.city || '',
+                status: r.isOnline ? 'online' : 'offline',
+                image: r.imageUrl,
+                showOnWebsite: true,
+                isPublished: true,
+                badge: r.badge || 'VERIFIED',
+                about: r.about || r.bio || '',
+              }))
+            );
+          }
+        } catch (err) {
+          console.error('Failed to fetch astrologers', err);
+        } finally {
+          setLoading(false);
+        }
+      }
+    );
+
+    return () => unsubscribe();
   }, []);
 
   // Dynamically extract all unique skills/talents from registered astrologers with count
@@ -557,7 +469,12 @@ export default function TalkToAstrologerPage() {
     })
     .sort((a: any, b: any) => {
       const mode = filterModalState.sortBy;
-      if (mode === 'popularity' || mode === 'orders-high') {
+      if (mode === 'popularity') {
+        const onlineDiff = Number(b.status === 'online') - Number(a.status === 'online');
+        if (onlineDiff !== 0) return onlineDiff;
+        return (b.consultations || b.reviews || 0) - (a.consultations || a.reviews || 0);
+      }
+      if (mode === 'orders-high') {
         return (b.consultations || b.reviews || 0) - (a.consultations || a.reviews || 0);
       }
       if (mode === 'orders-low') {
@@ -1021,9 +938,9 @@ export default function TalkToAstrologerPage() {
                       `https://ui-avatars.com/api/?name=${encodeURIComponent(ast.name || 'Astrologer')}&background=713B32&color=fff&size=512`;
                   }}
                 />
-                {/* Verified Badge */}
+                {/* Verified / Probation Badge */}
                 <div className="absolute top-3 left-3 z-10 bg-[#15803d] text-white text-[9px] font-bold px-2 py-0.5 rounded tracking-wider uppercase shadow-md flex items-center gap-1">
-                  VERIFIED
+                  {ast.badge || 'VERIFIED'}
                 </div>
 
                 {/* Online Status Pill */}

@@ -19,9 +19,15 @@ import {
   BookOpen,
   Smartphone,
   Globe,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Send,
+  Ban,
 } from 'lucide-react';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, doc, updateDoc } from 'firebase/firestore';
+import { collection, getDocs } from 'firebase/firestore';
 import { toast } from 'sonner';
 
 // Define comprehensive astrologer application type
@@ -74,6 +80,7 @@ export interface AstrologerApp {
     fileName?: string;
   }>;
   status: string;
+  isSuspended?: boolean;
   isVerified?: boolean;
   isOnline?: boolean;
   tokenNumber?: string | number;
@@ -137,8 +144,12 @@ function resolveApplicationChannel(app: Partial<AstrologerApp> & Record<string, 
   return { kind: 'other', label: source };
 }
 
-function getAppStatusKind(rawStatus?: string): 'approved' | 'rejected' | 'pending' {
+function getAppStatusKind(
+  rawStatus?: string,
+  isSuspended?: boolean
+): 'approved' | 'rejected' | 'suspended' | 'pending' {
   const st = String(rawStatus || '').toLowerCase().trim();
+  if (isSuspended || st === 'suspended') return 'suspended';
   if (st === 'approved' || st === 'active' || st === 'onboarded') return 'approved';
   if (st === 'rejected' || st === 'declined' || st === 'disqualified') return 'rejected';
   return 'pending';
@@ -168,8 +179,14 @@ export default function AdminAstrologerApplicationsTable() {
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterChannel, setFilterChannel] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [selectedApp, setSelectedApp] = useState<AstrologerApp | null>(null);
   const [viewingDoc, setViewingDoc] = useState<{ title: string; docUrl: string } | null>(null);
+  const [notifyEmail, setNotifyEmail] = useState(true);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [suspendConfirm, setSuspendConfirm] = useState<{ app: AstrologerApp; suspend: boolean } | null>(null);
+  const [suspendBusy, setSuspendBusy] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -213,6 +230,11 @@ export default function AdminAstrologerApplicationsTable() {
             qualification: existing.qualification || d.learningBackground || d.courseDetails || '',
             bio: existing.bio || existing.about || d.bio || '',
             status: (existing.status || d.lifecycleStatus || d.applicationStatus || 'pending').toLowerCase(),
+            isSuspended: Boolean(
+              existing.isSuspended ||
+              d.isSuspended ||
+              String(existing.status || d.lifecycleStatus || d.applicationStatus || '').toLowerCase() === 'suspended'
+            ),
             aadhaarNumber: existing.aadhaarNumber || d.aadhaarNumber || d.applicationData?.aadhaarNumber || '',
             aadhaarDocument: existing.aadhaarDocument || d.aadhaarDocument || d.applicationData?.aadhaarDocument || '',
             aadhaarFileName: existing.aadhaarFileName || d.aadhaarFileName || 'Aadhaar_Document',
@@ -269,49 +291,138 @@ export default function AdminAstrologerApplicationsTable() {
     }
   };
 
-  const handleStatusChange = async (id: string, newStatus: string) => {
-    try {
-      const isApproved = newStatus === 'approved';
-      const astRef = doc(db, 'astrologers', id);
+  const handleStatusChange = async (
+    id: string,
+    newStatus: 'approved' | 'rejected',
+    opts?: { notifyOnly?: boolean }
+  ) => {
+    const notifyOnly = Boolean(opts?.notifyOnly);
+    if (notifyOnly && !notifyEmail) {
+      toast.error('Please check Send Email first.');
+      return;
+    }
 
-      // Status update: if accepted, onboard immediately and set offline by default
-      await updateDoc(astRef, {
-        status: newStatus,
-        isVerified: isApproved,
-        isOnline: false, // Default to offline as requested
-        onboardingStatus: isApproved ? 'completed' : 'rejected',
-        applicationStatus: isApproved ? 'approved' : 'rejected',
-        updatedAt: new Date().toISOString(),
+    try {
+      setUpdatingId(id);
+      const isApproved = newStatus === 'approved';
+      const targetApp =
+        (selectedApp && selectedApp.id === id ? selectedApp : applications.find((a) => a.id === id)) || null;
+
+      const res = await fetch('/api/admin/applications/decision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id,
+          status: newStatus,
+          sendEmail: notifyEmail,
+          sendSms: false,
+          notifyOnly,
+          name: targetApp?.name,
+          email: targetApp?.email,
+          phone: targetApp?.phone,
+          tokenNumber: targetApp?.tokenNumber,
+        }),
       });
 
-      // Also sync candidates collection if doc exists
-      try {
-        const candRef = doc(db, 'candidates', id);
-        await updateDoc(candRef, {
-          lifecycleStatus: isApproved ? 'approved' : 'rejected',
-          applicationStatus: isApproved ? 'Approved & Onboarded' : 'Rejected',
-          status: newStatus,
-          isVerified: isApproved,
-          updatedAt: new Date().toISOString(),
-        });
-      } catch {}
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Failed to process status decision');
+      }
 
-      setApplications((prev) =>
-        prev.map((a) => (a.id === id ? { ...a, status: newStatus, isVerified: isApproved, isOnline: false } : a))
-      );
+      if (!notifyOnly) {
+        setApplications((prev) =>
+          prev.map((a) =>
+            a.id === id ? { ...a, status: newStatus, isVerified: isApproved, isOnline: false } : a
+          )
+        );
+        if (selectedApp && selectedApp.id === id) {
+          setSelectedApp({ ...selectedApp, status: newStatus, isVerified: isApproved, isOnline: false });
+        }
+      }
 
-      if (isApproved) {
-        toast.success('Astrologer Approved & Onboarded! Defaulted to Offline until they switch Online in their dashboard.');
+      const emailRes = data.notifications?.email;
+      const smsRes = data.notifications?.sms;
+      const deliveredParts: string[] = [];
+      const failedParts: string[] = [];
+
+      if (emailRes?.requested) {
+        if (emailRes.sent) deliveredParts.push('Email sent');
+        else failedParts.push(`Email skipped (${emailRes.skippedReason || emailRes.error || 'failed'})`);
+      }
+      if (smsRes?.requested) {
+        if (smsRes.sent) deliveredParts.push('SMS sent');
+        else failedParts.push(`SMS skipped (${smsRes.skippedReason || smsRes.error || 'failed'})`);
+      }
+
+      const notifySummary = deliveredParts.length > 0 ? ` (${deliveredParts.join(' & ')})` : '';
+      if (notifyOnly) {
+        if (deliveredParts.length > 0) {
+          toast.success(`Notification delivered${notifySummary}`);
+        }
+      } else if (isApproved) {
+        toast.success(`Astrologer Approved & Onboarded!${notifySummary}`);
       } else {
-        toast.error('Astrologer Application Rejected. Next time user enters phone on login, rejection notice will show.');
+        toast.info(`Astrologer Application Rejected.${notifySummary}`);
       }
 
-      if (selectedApp && selectedApp.id === id) {
-        setSelectedApp({ ...selectedApp, status: newStatus, isVerified: isApproved, isOnline: false });
+      if (failedParts.length > 0) {
+        toast.warning(failedParts.join(' • '));
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error(`Error updating status to ${newStatus}:`, error);
-      toast.error('Failed to update status');
+      toast.error(error?.message || 'Failed to update status');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleConfirmSuspendToggle = async () => {
+    if (!suspendConfirm) return;
+    const { app, suspend } = suspendConfirm;
+    setSuspendBusy(true);
+    try {
+      const res = await fetch('/api/admin/astrologers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: suspend ? 'suspend' : 'unsuspend',
+          astrologerId: app.id,
+          ...(suspend ? { reason: 'Suspended by admin via Onboarding Requests' } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || `Failed to ${suspend ? 'suspend' : 'restore'} astrologer`);
+      }
+
+      const nextStatus = suspend ? 'suspended' : 'approved';
+      setApplications((prev) =>
+        prev.map((a) =>
+          a.id === app.id
+            ? { ...a, status: nextStatus, isSuspended: suspend, isVerified: !suspend, isOnline: false }
+            : a
+        )
+      );
+      if (selectedApp && selectedApp.id === app.id) {
+        setSelectedApp({
+          ...selectedApp,
+          status: nextStatus,
+          isSuspended: suspend,
+          isVerified: !suspend,
+          isOnline: false,
+        });
+      }
+      setSuspendConfirm(null);
+      toast.success(
+        suspend
+          ? `${app.name} has been suspended and taken offline.`
+          : `${app.name}'s access has been restored.`
+      );
+    } catch (error: any) {
+      console.error('Error toggling astrologer suspension:', error);
+      toast.error(error?.message || 'Failed to update suspension status');
+    } finally {
+      setSuspendBusy(false);
     }
   };
 
@@ -324,10 +435,11 @@ export default function AdminAstrologerApplicationsTable() {
       (a.city && a.city.toLowerCase().includes(sTerm)) ||
       String(a.tokenNumber).includes(sTerm);
 
-    const st = String(a.status || '').toLowerCase();
-    const isPending = st === 'pending' || st === 'under_review' || st === 'under review';
-    const isApproved = st === 'approved' || st === 'active' || st === 'onboarded';
-    const isRejected = st === 'rejected' || st === 'declined';
+    const statusKind = getAppStatusKind(a.status, a.isSuspended);
+    const isPending = statusKind === 'pending';
+    const isApproved = statusKind === 'approved';
+    const isRejected = statusKind === 'rejected';
+    const isSuspended = statusKind === 'suspended';
 
     const channel = resolveApplicationChannel(a);
     const matchesChannel =
@@ -338,6 +450,7 @@ export default function AdminAstrologerApplicationsTable() {
     if (filterStatus === 'all') return matchSearch && matchesChannel;
     if (filterStatus === 'pending') return matchSearch && matchesChannel && isPending;
     if (filterStatus === 'approved') return matchSearch && matchesChannel && isApproved;
+    if (filterStatus === 'suspended') return matchSearch && matchesChannel && isSuspended;
     if (filterStatus === 'declined' || filterStatus === 'rejected') return matchSearch && matchesChannel && isRejected;
     return matchSearch && matchesChannel;
   });
@@ -347,10 +460,15 @@ export default function AdminAstrologerApplicationsTable() {
     return st === 'pending' || st === 'under_review' || st === 'under review';
   }).length;
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const paginatedApplications = filtered.slice(startIdx, startIdx + pageSize);
+
   return (
     <div className="glass-card-light dark:glass-card rounded-2xl border border-border overflow-hidden relative">
-      <div className="p-5 border-b border-border flex flex-wrap items-center gap-3">
-        <h2 className="text-base font-bold text-foreground flex-1">Astrologer Onboarding Requests</h2>
+      <div className="p-4 border-b border-border flex flex-wrap items-center gap-2.5">
+        <h2 className="text-base font-bold text-foreground flex-1 min-w-[180px]">Astrologer Onboarding Requests</h2>
         <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20">
           <AlertTriangle size={13} className="text-amber-400" />
           <span className="text-xs font-semibold text-amber-400">
@@ -366,14 +484,33 @@ export default function AdminAstrologerApplicationsTable() {
             type="text"
             placeholder="Search name, phone, city..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 pr-4 py-2 rounded-xl bg-muted border border-border text-sm outline-none focus:border-ring w-56"
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="pl-9 pr-3 py-1.5 rounded-xl bg-muted border border-border text-xs sm:text-sm outline-none focus:border-ring w-48 sm:w-52"
           />
+        </div>
+        <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-muted border border-border text-xs">
+          <span className="text-muted-foreground font-medium whitespace-nowrap">Notify on decision:</span>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-foreground">
+            <input
+              type="checkbox"
+              checked={notifyEmail}
+              onChange={(e) => setNotifyEmail(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-border accent-primary cursor-pointer"
+            />
+            <Mail size={12} className="text-primary" />
+            <span>Email</span>
+          </label>
         </div>
         <select
           value={filterChannel}
-          onChange={(e) => setFilterChannel(e.target.value)}
-          className="px-3 py-2 rounded-xl bg-muted border border-border text-sm outline-none"
+          onChange={(e) => {
+            setFilterChannel(e.target.value);
+            setCurrentPage(1);
+          }}
+          className="px-2.5 py-1.5 rounded-xl bg-muted border border-border text-xs sm:text-sm outline-none"
         >
           <option value="all">All Sources (App &amp; Web)</option>
           <option value="app">Mobile App</option>
@@ -381,77 +518,106 @@ export default function AdminAstrologerApplicationsTable() {
         </select>
         <select
           value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-          className="px-3 py-2 rounded-xl bg-muted border border-border text-sm outline-none"
+          onChange={(e) => {
+            setFilterStatus(e.target.value);
+            setCurrentPage(1);
+          }}
+          className="px-2.5 py-1.5 rounded-xl bg-muted border border-border text-xs sm:text-sm outline-none"
         >
           <option value="all">All Status</option>
           <option value="pending">Pending</option>
           <option value="approved">Approved & Onboarded</option>
+          <option value="suspended">Suspended</option>
           <option value="rejected">Rejected</option>
         </select>
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="w-full table-auto text-xs">
           <thead>
             <tr className="border-b border-border bg-muted/30">
-              {['Token / ID', 'Astrologer Candidate', 'App / Website', 'Contact', 'Specialisations', 'City', 'Applied On', 'Status', 'Actions'].map(
-                (h) => (
-                  <th
-                    key={`ast-app-th-${h}`}
-                    className="text-left px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap"
-                  >
-                    {h}
-                  </th>
-                )
-              )}
+              {[
+                { label: 'Token / ID', cls: 'w-[74px]' },
+                { label: 'Candidate', cls: '' },
+                { label: 'Source', cls: 'w-[96px]' },
+                { label: 'Contact', cls: '' },
+                { label: 'Specialisations', cls: '' },
+                { label: 'City', cls: 'w-[96px]' },
+                { label: 'Applied On', cls: 'w-[96px]' },
+                { label: 'Status', cls: 'w-[86px]' },
+                { label: 'Actions', cls: '' },
+              ].map((h) => (
+                <th
+                  key={`ast-app-th-${h.label}`}
+                  className={`text-left px-2.5 py-2.5 text-[11px] font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap ${h.cls}`}
+                >
+                  {h.label}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={9} className="px-5 py-8 text-center text-muted-foreground">
+                <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">
                   Loading applications...
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-5 py-8 text-center text-muted-foreground">
+                <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">
                   No astrologer applications found.
                 </td>
               </tr>
             ) : (
-              filtered.map((ast, i) => {
-                const st = String(ast.status || '').toLowerCase();
-                const isPending = st === 'pending' || st === 'under_review' || st === 'under review';
-                const isApproved = st === 'approved' || st === 'active' || st === 'onboarded';
+              paginatedApplications.map((ast, i) => {
+                const statusKind = getAppStatusKind(ast.status, ast.isSuspended);
+                const isPending = statusKind === 'pending';
+                const isApproved = statusKind === 'approved';
+                const isSuspended = statusKind === 'suspended';
                 const channel = resolveApplicationChannel(ast);
+                const appliedMs = parseTimestampMs(ast.appliedAt || ast.createdAt);
+                const appliedDateStr =
+                  appliedMs > 0
+                    ? new Date(appliedMs).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })
+                    : '—';
+                const appliedTimeStr =
+                  appliedMs > 0
+                    ? new Date(appliedMs).toLocaleTimeString(undefined, {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : '';
 
                 return (
                   <motion.tr
                     key={ast.id}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    transition={{ delay: i * 0.03 }}
+                    transition={{ delay: i * 0.02 }}
                     className={`border-b border-border/50 hover:bg-muted/30 transition-colors group ${
                       isPending ? 'bg-amber-500/5' : ''
                     }`}
                   >
-                    <td className="px-5 py-4 font-mono font-semibold text-foreground whitespace-nowrap">
+                    <td className="px-2.5 py-3 font-mono font-semibold text-foreground whitespace-nowrap">
                       #{ast.tokenNumber || ast.id.slice(-5)}
                     </td>
-                    <td className="px-5 py-4">
-                      <div>
-                        <div className="font-bold text-foreground">{ast.name}</div>
-                        <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                          <Award size={11} className="text-amber-500" />
-                          <span>{ast.experience || 'Vedic Practice'}</span>
-                        </div>
+                    <td className="px-2.5 py-3 max-w-[140px]">
+                      <div className="font-bold text-foreground leading-tight line-clamp-2 break-words">
+                        {ast.name}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5 truncate">
+                        <Award size={10} className="text-amber-500 shrink-0" />
+                        <span className="truncate">{ast.experience || 'Vedic Practice'}</span>
                       </div>
                     </td>
-                    <td className="px-5 py-4 whitespace-nowrap">
+                    <td className="px-2.5 py-3 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                           channel.kind === 'app'
                             ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
                             : channel.kind === 'website'
@@ -459,87 +625,107 @@ export default function AdminAstrologerApplicationsTable() {
                             : 'bg-muted text-muted-foreground border border-border'
                         }`}
                       >
-                        {channel.kind === 'app' ? <Smartphone size={11} /> : <Globe size={11} />}
+                        {channel.kind === 'app' ? <Smartphone size={10} /> : <Globe size={10} />}
                         {channel.label}
                       </span>
                     </td>
-                    <td className="px-5 py-4">
-                      <div className="text-xs space-y-0.5">
-                        <div className="font-medium text-foreground flex items-center gap-1">
-                          <Phone size={11} className="text-emerald-500" />
-                          <span>{ast.phone || 'No phone'}</span>
+                    <td className="px-2.5 py-3 max-w-[155px]">
+                      <div className="text-[11px] space-y-0.5">
+                        <div className="font-medium text-foreground flex items-center gap-1 whitespace-nowrap">
+                          <Phone size={10} className="text-emerald-500 shrink-0" />
+                          <span className="truncate max-w-[130px]">{ast.phone || 'No phone'}</span>
                         </div>
-                        <div className="text-muted-foreground flex items-center gap-1 truncate max-w-[170px]">
-                          <Mail size={11} />
-                          <span>{ast.email || 'No email'}</span>
+                        <div className="text-muted-foreground flex items-center gap-1">
+                          <Mail size={10} className="shrink-0" />
+                          <span className="truncate max-w-[130px]">{ast.email || 'No email'}</span>
                         </div>
                       </div>
                     </td>
-                    <td className="px-5 py-4 text-muted-foreground max-w-[200px]">
-                      <div className="truncate">
+                    <td className="px-2.5 py-3 text-muted-foreground max-w-[155px]">
+                      <div className="line-clamp-2 leading-tight text-[11.5px] text-foreground/90">
                         {Array.isArray(ast.skills) ? ast.skills.join(', ') : (ast.skills || 'Vedic Jyotish')}
                       </div>
                       {resolveStrongestAreas(ast).length > 0 && (
-                        <div className="text-[11px] text-primary font-medium truncate mt-0.5">
+                        <div className="text-[10.5px] text-primary font-medium truncate mt-0.5">
                           Areas: {resolveStrongestAreas(ast).join(', ')}
                         </div>
                       )}
                     </td>
-                    <td className="px-5 py-4 text-foreground whitespace-nowrap">
-                      <div className="flex items-center gap-1 text-xs">
-                        <MapPin size={11} className="text-primary" />
-                        <span>{ast.city || ast.location || 'India'}</span>
+                    <td className="px-2.5 py-3 text-foreground max-w-[96px]">
+                      <div className="flex items-start gap-1 text-[11.5px] leading-tight break-words">
+                        <MapPin size={11} className="text-primary shrink-0 mt-0.5" />
+                        <span className="line-clamp-2">{ast.city || ast.location || 'India'}</span>
                       </div>
                     </td>
-                    <td className="px-5 py-4 text-muted-foreground text-xs whitespace-nowrap">
-                      {parseTimestampMs(ast.appliedAt || ast.createdAt) > 0
-                        ? new Date(parseTimestampMs(ast.appliedAt || ast.createdAt)).toLocaleString(undefined, {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : '—'}
+                    <td className="px-2.5 py-3 text-muted-foreground text-[11px] leading-tight whitespace-nowrap">
+                      <div>{appliedDateStr}</div>
+                      {appliedTimeStr ? (
+                        <div className="text-[10px] opacity-80 mt-0.5">{appliedTimeStr}</div>
+                      ) : null}
                     </td>
-                    <td className="px-5 py-4 whitespace-nowrap">
+                    <td className="px-2.5 py-3 whitespace-nowrap">
                       <span
-                        className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                           isApproved
                             ? 'bg-green-500/15 text-green-400 border border-green-500/30'
                             : isPending
                             ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                            : isSuspended
+                            ? 'bg-orange-500/15 text-orange-400 border border-orange-500/30'
                             : 'bg-red-500/15 text-red-400 border border-red-500/30'
                         }`}
                       >
-                        {isApproved ? 'Approved' : isPending ? 'Pending' : 'Rejected'}
+                        {isApproved ? 'Approved' : isPending ? 'Pending' : isSuspended ? 'Suspended' : 'Rejected'}
                       </span>
                     </td>
-                    <td className="px-5 py-4 whitespace-nowrap">
-                      <div className="flex items-center gap-2">
+                    <td className="px-2.5 py-3">
+                      <div className="flex flex-wrap items-center gap-1">
                         <button
                           onClick={() => setSelectedApp(ast)}
-                          className="px-2.5 py-1.5 rounded-lg bg-accent text-accent-foreground hover:bg-accent/90 transition-all text-xs font-semibold flex items-center gap-1"
+                          className="px-2 py-1 rounded-lg bg-accent text-accent-foreground hover:bg-accent/90 transition-all text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                          title="View Full Application & Documents"
                         >
-                          <Eye size={12} /> View Full
+                          <Eye size={11} /> View
                         </button>
                         {isPending && (
                           <>
                             <button
+                              disabled={updatingId === ast.id}
                               onClick={() => handleStatusChange(ast.id, 'approved')}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 transition-all flex items-center gap-1 text-xs font-bold"
+                              className="px-2 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-500 border border-emerald-500/30 transition-all inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap disabled:opacity-50"
                               title="Accept & Onboard Astrologer"
                             >
-                              <Check size={13} /> Accept
+                              {updatingId === ast.id ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} Accept
                             </button>
                             <button
+                              disabled={updatingId === ast.id}
                               onClick={() => handleStatusChange(ast.id, 'rejected')}
-                              className="px-2.5 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 transition-all flex items-center gap-1 text-xs font-bold"
+                              className="px-2 py-1 rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-500 border border-red-500/30 transition-all inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap disabled:opacity-50"
                               title="Reject Application"
                             >
-                              <X size={13} /> Reject
+                              <X size={11} /> Reject
                             </button>
                           </>
+                        )}
+                        {isApproved && (
+                          <button
+                            disabled={updatingId === ast.id}
+                            onClick={() => setSuspendConfirm({ app: ast, suspend: true })}
+                            className="px-2 py-1 rounded-lg bg-red-600/15 hover:bg-red-600/25 text-red-400 border border-red-500/30 transition-all inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap disabled:opacity-50"
+                            title="Suspend Astrologer"
+                          >
+                            <Ban size={11} /> Suspend
+                          </button>
+                        )}
+                        {isSuspended && (
+                          <button
+                            disabled={updatingId === ast.id}
+                            onClick={() => setSuspendConfirm({ app: ast, suspend: false })}
+                            className="px-2 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-400 border border-emerald-500/30 transition-all inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap disabled:opacity-50"
+                            title="Unsuspend & Restore Astrologer"
+                          >
+                            <ShieldCheck size={11} /> Restore
+                          </button>
                         )}
                       </div>
                     </td>
@@ -550,6 +736,91 @@ export default function AdminAstrologerApplicationsTable() {
           </tbody>
         </table>
       </div>
+
+      {/* Pagination Footer */}
+      {!loading && filtered.length > 0 && (
+        <div className="px-4 py-3 border-t border-border bg-muted/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-3 text-muted-foreground">
+            <span>
+              Showing <strong className="text-foreground">{startIdx + 1}</strong>–
+              <strong className="text-foreground">
+                {Math.min(startIdx + pageSize, filtered.length)}
+              </strong>{' '}
+              of <strong className="text-foreground">{filtered.length}</strong> applications
+            </span>
+            <label className="inline-flex items-center gap-1.5">
+              <span>Per page:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value) || 10);
+                  setCurrentPage(1);
+                }}
+                className="px-2 py-1 rounded-lg bg-background border border-border text-foreground font-semibold outline-none"
+              >
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronLeft size={13} /> Prev
+            </button>
+
+            {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+              .filter(
+                (p) =>
+                  p === 1 ||
+                  p === totalPages ||
+                  Math.abs(p - safePage) <= 1
+              )
+              .reduce<Array<number | 'ellipsis'>>((acc, p, idx, arr) => {
+                if (idx > 0 && p - arr[idx - 1] > 1) {
+                  acc.push('ellipsis');
+                }
+                acc.push(p);
+                return acc;
+              }, [])
+              .map((item, idx) =>
+                item === 'ellipsis' ? (
+                  <span key={`el-${idx}`} className="px-1.5 text-muted-foreground">
+                    ...
+                  </span>
+                ) : (
+                  <button
+                    key={`page-${item}`}
+                    type="button"
+                    onClick={() => setCurrentPage(item)}
+                    className={`min-w-[30px] px-2 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${
+                      safePage === item
+                        ? 'bg-[#713B32] text-white border-[#713B32]'
+                        : 'bg-background text-foreground border-border hover:bg-muted'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
+
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground font-semibold inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              Next <ChevronRight size={13} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modal for full candidate details + document viewer */}
       {mounted &&
@@ -896,73 +1167,164 @@ export default function AdminAstrologerApplicationsTable() {
                     )}
                   </div>
 
-                  {/* Modal Footer — contextual actions based on approval state */}
-                  <div className="mt-8 pt-6 border-t border-border flex items-center justify-between flex-wrap gap-3">
-                    {(() => {
-                      const modalStatus = getAppStatusKind(selectedApp.status);
-                      if (modalStatus === 'approved') {
-                        return (
-                          <>
-                            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold">
-                              <Check size={15} />
-                              <span>
-                                Approved &amp; Onboarded — Account is active (Offline by default until toggled Online in Astrologer Dashboard).
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedApp(null)}
-                              className="px-5 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-semibold transition-all text-xs"
-                            >
-                              Close
-                            </button>
-                          </>
-                        );
-                      }
-                      if (modalStatus === 'rejected') {
-                        return (
-                          <>
-                            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold">
-                              <XCircle size={15} />
-                              <span>
-                                Application Rejected — Applicant will see the declined status notice upon sign-in.
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedApp(null)}
-                              className="px-5 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-semibold transition-all text-xs"
-                            >
-                              Close
-                            </button>
-                          </>
-                        );
-                      }
-                      return (
-                        <>
-                          <p className="text-xs text-muted-foreground">
-                            * Accepting directly onboards the astrologer with <strong className="text-foreground">Offline</strong> status by default.
-                          </p>
-                          <div className="flex items-center gap-3">
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(selectedApp.id, 'rejected')}
-                              className="px-5 py-2.5 rounded-xl border border-red-500/50 text-red-400 hover:bg-red-500/10 font-bold transition-all text-xs flex items-center gap-1.5"
-                            >
-                              <X size={15} /> Reject Application
-                            </button>
+                  {/* Modal Footer — notification delivery checkboxes & contextual actions */}
+                  <div className="mt-8 pt-6 border-t border-border space-y-4">
+                    <div className="p-3.5 rounded-xl bg-muted/40 border border-border flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs font-semibold text-foreground">
+                        Send Official Notification to Applicant:
+                      </span>
+                      <div className="flex flex-wrap items-center gap-4 text-xs">
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none font-medium text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={notifyEmail}
+                            onChange={(e) => setNotifyEmail(e.target.checked)}
+                            className="w-4 h-4 rounded border-border accent-primary cursor-pointer"
+                          />
+                          <Mail size={14} className="text-primary" />
+                          <span>
+                            Send Email{' '}
+                            <span className="text-muted-foreground font-normal">
+                              ({selectedApp.email || 'No email'})
+                            </span>
+                          </span>
+                        </label>
+                      </div>
+                    </div>
 
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(selectedApp.id, 'approved')}
-                              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all text-xs flex items-center gap-1.5 shadow-md"
-                            >
-                              <Check size={16} /> Accept &amp; Onboard Directly
-                            </button>
-                          </div>
-                        </>
-                      );
-                    })()}
+                    <div className="flex items-center justify-between flex-wrap gap-3">
+                      {(() => {
+                        const modalStatus = getAppStatusKind(selectedApp.status, selectedApp.isSuspended);
+                        const isBusy = updatingId === selectedApp.id;
+                        if (modalStatus === 'approved') {
+                          return (
+                            <>
+                              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold">
+                                <Check size={15} />
+                                <span>
+                                  Approved &amp; Onboarded — Account is active (Offline by default until toggled Online in Astrologer Dashboard).
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {notifyEmail && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleStatusChange(selectedApp.id, 'approved', { notifyOnly: true })}
+                                    className="px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold transition-all text-xs flex items-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    {isBusy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                                    Send Approval Notice
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setSuspendConfirm({ app: selectedApp, suspend: true })}
+                                  className="px-4 py-2.5 rounded-xl border border-red-500/50 text-red-400 hover:bg-red-500/10 font-bold transition-all text-xs flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                  <Ban size={14} /> Suspend
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedApp(null)}
+                                  className="px-5 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-semibold transition-all text-xs"
+                                >
+                                  Close
+                                </button>
+                              </div>
+                            </>
+                          );
+                        }
+                        if (modalStatus === 'suspended') {
+                          return (
+                            <>
+                              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-orange-500/10 border border-orange-500/30 text-orange-400 text-xs font-semibold">
+                                <Ban size={15} />
+                                <span>
+                                  Astrologer Suspended — Account is currently offline and restricted from consultations.
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setSuspendConfirm({ app: selectedApp, suspend: false })}
+                                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-all text-xs flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                  <ShieldCheck size={14} /> Unsuspend &amp; Restore
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedApp(null)}
+                                  className="px-5 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-semibold transition-all text-xs"
+                                >
+                                  Close
+                                </button>
+                              </div>
+                            </>
+                          );
+                        }
+                        if (modalStatus === 'rejected') {
+                          return (
+                            <>
+                              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold">
+                                <XCircle size={15} />
+                                <span>
+                                  Application Rejected — Applicant will see the declined status notice upon sign-in.
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {notifyEmail && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleStatusChange(selectedApp.id, 'rejected', { notifyOnly: true })}
+                                    className="px-4 py-2.5 rounded-xl bg-red-600/90 hover:bg-red-600 text-white font-bold transition-all text-xs flex items-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    {isBusy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                                    Send Rejection Notice
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedApp(null)}
+                                  className="px-5 py-2.5 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-semibold transition-all text-xs"
+                                >
+                                  Close
+                                </button>
+                              </div>
+                            </>
+                          );
+                        }
+                        return (
+                          <>
+                            <p className="text-xs text-muted-foreground">
+                              * Accepting directly onboards the astrologer with <strong className="text-foreground">Offline</strong> status and sends selected notifications with sign-in instructions.
+                            </p>
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleStatusChange(selectedApp.id, 'rejected')}
+                                className="px-5 py-2.5 rounded-xl border border-red-500/50 text-red-400 hover:bg-red-500/10 font-bold transition-all text-xs flex items-center gap-1.5 disabled:opacity-50"
+                              >
+                                {isBusy ? <Loader2 size={15} className="animate-spin" /> : <X size={15} />} Reject Application
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleStatusChange(selectedApp.id, 'approved')}
+                                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all text-xs flex items-center gap-1.5 shadow-md disabled:opacity-50"
+                              >
+                                {isBusy ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />} Accept &amp; Onboard Directly
+                              </button>
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
                   </div>
                 </motion.div>
               </motion.div>
@@ -1034,6 +1396,26 @@ export default function AdminAstrologerApplicationsTable() {
           </AnimatePresence>,
           document.body
         )}
+
+      <ConfirmModal
+        isOpen={Boolean(suspendConfirm)}
+        onClose={() => { if (!suspendBusy) setSuspendConfirm(null); }}
+        onConfirm={handleConfirmSuspendToggle}
+        confirmLoading={suspendBusy}
+        variant={suspendConfirm?.suspend ? 'danger' : 'primary'}
+        title={
+          suspendConfirm?.suspend
+            ? `Suspend ${suspendConfirm.app.name}?`
+            : `Restore ${suspendConfirm?.app.name || 'Astrologer'}?`
+        }
+        description={
+          suspendConfirm?.suspend
+            ? 'Suspending this astrologer will immediately revoke panel access and take them offline from customer listings.'
+            : 'Restoring this astrologer will lift the suspension and re-enable their approved panel account.'
+        }
+        confirmText={suspendConfirm?.suspend ? 'Yes, Suspend' : 'Restore Access'}
+        cancelText="Cancel"
+      />
     </div>
   );
 }

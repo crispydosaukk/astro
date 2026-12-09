@@ -24,6 +24,10 @@ import { auth } from '@/lib/firebase/config';
 import { signInWithCustomToken } from 'firebase/auth';
 import PhoneInput from 'react-phone-input-2';
 import 'react-phone-input-2/lib/style.css';
+import {
+  DEFAULT_APP_SCREENS_CMS,
+  type AppScreensCmsConfig,
+} from '@/lib/appScreensCmsConfig';
 
 function detectDefaultCountry(): string {
   if (typeof window === 'undefined') return 'in';
@@ -99,6 +103,37 @@ export default function AstrologerAuthScreen() {
   } | null>(null);
 
   const [verifiedAstrologer, setVerifiedAstrologer] = useState<AstrologerRecord | null>(null);
+  const [cmsLogin, setCmsLogin] = useState<AppScreensCmsConfig['astrologerLogin']>(
+    DEFAULT_APP_SCREENS_CMS.astrologerLogin
+  );
+  const supportEmail = cmsLogin.adminSupportEmail || 'admin@astroparihar.com';
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/app-dynamic/screens-config?section=astrologerLogin&_t=${Date.now()}`, {
+      cache: 'no-store',
+    })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!active || !json?.success || !json.data) return;
+        setCmsLogin((prev) => ({
+          ...prev,
+          ...json.data,
+          banners: {
+            ...prev.banners,
+            ...(json.data.banners || {}),
+          },
+          successDialog: {
+            ...prev.successDialog,
+            ...(json.data.successDialog || {}),
+          },
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const router = useRouter();
   const otpInputRefs = [
@@ -209,8 +244,8 @@ export default function AstrologerAuthScreen() {
     if (!cleanDigits || cleanDigits.length < 8) {
       setErrorState({
         type: 'general',
-        title: 'Invalid Mobile Number',
-        message: 'Please enter a complete and valid mobile number.',
+        title: cmsLogin.invalidPhoneTitle || 'Invalid Mobile Number',
+        message: cmsLogin.invalidPhoneMessage || 'Please enter a complete and valid mobile number.',
       });
       return;
     }
@@ -233,8 +268,9 @@ export default function AstrologerAuthScreen() {
         if (data.registered === false) {
           setErrorState({
             type: 'not_registered',
-            title: 'You are not a registered astrologer',
+            title: cmsLogin.banners?.notRegisteredTitle || 'You are not a registered astrologer',
             message:
+              cmsLogin.notRegisteredFallbackMessage ||
               'No registered astrologer account was found for this number. Please submit an application to join our verified panel or contact admin.',
           });
           setIsLoading(false);
@@ -244,10 +280,13 @@ export default function AstrologerAuthScreen() {
         if (data.suspended === true || data.deactivated === true) {
           setErrorState({
             type: 'suspended',
-            title: data.suspended ? 'Account Suspended by Admin' : 'Account Deactivated by Admin',
+            title: data.suspended
+              ? (cmsLogin.banners?.suspendedTitle || 'Account Suspended by Admin')
+              : (cmsLogin.banners?.deactivatedTitle || 'Account Deactivated by Admin'),
             statusBadge: data.suspended ? 'Suspended' : 'Deactivated',
             message:
               data.error ||
+              cmsLogin.suspendedFallbackMessage ||
               'Your astrologer dashboard access is currently disabled by the administrator. Please contact admin support.',
           });
           setIsLoading(false);
@@ -257,17 +296,18 @@ export default function AstrologerAuthScreen() {
         if (data.registered === true && data.approved === false) {
           setErrorState({
             type: 'pending_approval',
-            title: 'Application Pending Approval',
+            title: cmsLogin.banners?.pendingTitle || 'Application Pending Approval',
             statusBadge: data.status || 'Under Review',
             message:
               data.error ||
+              cmsLogin.pendingFallbackMessage ||
               'Your application has been received and is currently under verification. You can access the Astrologer Portal once your onboarding review is completed.',
           });
           setIsLoading(false);
           return;
         }
 
-        throw new Error(data.error || 'Failed to dispatch verification code. Please try again.');
+        throw new Error(data.error || cmsLogin.unableToSendFallback || 'Failed to dispatch verification code. Please try again.');
       }
 
       // Successful OTP dispatch
@@ -285,8 +325,8 @@ export default function AstrologerAuthScreen() {
     } catch (err: any) {
       setErrorState({
         type: 'general',
-        title: 'Unable to Send Code',
-        message: err.message || 'Failed to dispatch OTP. Please check your connection and try again.',
+        title: cmsLogin.unableToSendTitle || 'Unable to Send Code',
+        message: err.message || cmsLogin.unableToSendFallback || 'Failed to dispatch OTP. Please check your connection and try again.',
       });
     } finally {
       setIsLoading(false);
@@ -412,7 +452,7 @@ export default function AstrologerAuthScreen() {
           size={16}
           className="group-hover:-translate-x-1 transition-transform text-[#B88A44]"
         />
-        <span>Back to Home</span>
+        <span>{cmsLogin.backToHomeBtn || 'Back to Home'}</span>
       </Link>
 
       {/* Left panel - Celestial Vedic Showcase */}
@@ -438,7 +478,7 @@ export default function AstrologerAuthScreen() {
 
         <div className="relative text-center space-y-8 max-w-md z-10">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 backdrop-blur-md border border-[#D8B66A]/40 text-[#F6D075] text-xs font-bold uppercase tracking-widest shadow-lg">
-            <Sparkles size={14} className="text-[#D8B66A]" /> Verified Vedic Platform
+            <Sparkles size={14} className="text-[#D8B66A]" /> {cmsLogin.showcaseBadge || 'Verified Vedic Platform'}
           </div>
 
           <div className="w-40 h-40 mx-auto rounded-full gold-gradient-bg flex items-center justify-center animate-float shadow-2xl border-4 border-[#FFFDFC]/20">
@@ -446,18 +486,22 @@ export default function AstrologerAuthScreen() {
           </div>
 
           <div className="space-y-3">
-            <h2 className="text-3xl font-bold text-white tracking-tight">Astrologer Portal</h2>
+            <h2 className="text-3xl font-bold text-white tracking-tight">{cmsLogin.showcaseTitle || cmsLogin.appBarTitle || 'Astrologer Portal'}</h2>
             <p className="text-white/80 text-sm leading-relaxed">
-              Fast, secure passwordless login for verified astrologers. Manage consultations, Kundali charts, and earnings in real time.
+              {cmsLogin.showcaseSubtitle ||
+                'Fast, secure passwordless login for verified astrologers. Manage consultations, Kundali charts, and earnings in real time.'}
             </p>
           </div>
 
           <div className="grid grid-cols-3 gap-3 mt-6">
-            {[
-              { value: '500+', label: 'Astrologers' },
-              { value: '4.9★', label: 'App Rating' },
-              { value: '18L+', label: 'Reports' },
-            ].map((s) => (
+            {(cmsLogin.showcaseStats?.length
+              ? cmsLogin.showcaseStats
+              : [
+                  { value: '500+', label: 'Astrologers' },
+                  { value: '4.9★', label: 'App Rating' },
+                  { value: '18L+', label: 'Reports' },
+                ]
+            ).map((s) => (
               <div
                 key={`auth-stat-${s.label}`}
                 className="bg-[#FFFDFC]/10 backdrop-blur-md rounded-2xl p-3 text-center border border-[#D8B66A]/30 shadow-lg"
@@ -470,7 +514,7 @@ export default function AstrologerAuthScreen() {
 
           <div className="flex items-center justify-center gap-2 text-white/60 text-xs pt-2">
             <ShieldCheck size={14} className="text-emerald-400" />
-            <span>End-to-end encrypted mobile verification</span>
+            <span>{cmsLogin.showcaseSecurityNote || 'End-to-end encrypted mobile verification'}</span>
           </div>
         </div>
       </div>
@@ -489,11 +533,11 @@ export default function AstrologerAuthScreen() {
             <div className="space-y-6">
               <div className="text-center">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#713B32]/10 text-[#713B32] text-xs font-bold mb-2">
-                  <ShieldCheck size={13} /> Secure OTP Sign In
+                  <ShieldCheck size={13} /> {cmsLogin.step1Kicker || 'Secure OTP Sign In'}
                 </div>
-                <h1 className="text-2xl font-bold text-[#292522]">Astrologer Login</h1>
+                <h1 className="text-2xl font-bold text-[#292522]">{cmsLogin.step1Title || 'Astrologer Login'}</h1>
                 <p className="text-xs sm:text-sm text-[#6B5E55] mt-1">
-                  Enter your registered mobile number to receive your sign-in code
+                  {cmsLogin.step1Subtitle || 'Enter your registered mobile number to receive your sign-in code'}
                 </p>
               </div>
 
@@ -539,13 +583,13 @@ export default function AstrologerAuthScreen() {
                         href="/apply"
                         className="flex-1 py-2 px-3 text-xs font-bold text-center rounded-xl bg-[#713B32] text-white hover:bg-[#552B24] transition-all flex items-center justify-center gap-1.5 shadow-xs"
                       >
-                        <Sparkles size={13} /> Apply to Join Panel
+                        <Sparkles size={13} /> {cmsLogin.banners?.applyNowBtn || 'Apply to Join Panel'}
                       </Link>
                       <a
-                        href="mailto:astropariharuk@gmail.com?subject=Astrologer%20Registration%20Inquiry"
+                        href={`mailto:${supportEmail}?subject=Astrologer%20Registration%20Inquiry`}
                         className="py-2 px-3 text-xs font-bold text-center rounded-xl bg-white border border-red-200 text-red-800 hover:bg-red-100/50 transition-all flex items-center justify-center gap-1"
                       >
-                        <Mail size={12} /> Contact Admin
+                        <Mail size={12} /> {cmsLogin.banners?.contactAdminBtn || 'Contact Admin'}
                       </a>
                     </div>
                   )}
@@ -553,13 +597,13 @@ export default function AstrologerAuthScreen() {
                   {errorState.type === 'suspended' && (
                     <div className="pt-2 border-t border-red-200/60 flex items-center justify-between gap-2">
                       <span className="text-2xs text-red-800 font-semibold">
-                        Dashboard access disabled
+                        {cmsLogin.dashboardAccessDisabledLabel || 'Dashboard access disabled'}
                       </span>
                       <a
-                        href="mailto:astropariharuk@gmail.com?subject=Astrologer%20Account%20Suspension%20Inquiry"
+                        href={`mailto:${supportEmail}?subject=Astrologer%20Account%20Suspension%20Inquiry`}
                         className="py-1.5 px-2.5 text-xs font-bold rounded-lg bg-red-100 hover:bg-red-200 text-red-900 transition-colors inline-flex items-center gap-1"
                       >
-                        <Mail size={12} /> Contact Admin
+                        <Mail size={12} /> {cmsLogin.banners?.contactAdminBtn || 'Contact Admin'}
                       </a>
                     </div>
                   )}
@@ -567,13 +611,13 @@ export default function AstrologerAuthScreen() {
                   {errorState.type === 'pending_approval' && (
                     <div className="pt-2 border-t border-amber-200/60 flex items-center justify-between gap-2">
                       <span className="text-2xs text-amber-800 flex items-center gap-1">
-                        <Clock size={12} /> Verification board reviews within 24-48h
+                        <Clock size={12} /> {cmsLogin.verificationReviewEtaLabel || 'Verification board reviews within 24-48h'}
                       </span>
                       <a
-                        href="mailto:astropariharuk@gmail.com?subject=Astrologer%20Application%20Status%20Inquiry"
+                        href={`mailto:${supportEmail}?subject=Astrologer%20Application%20Status%20Inquiry`}
                         className="py-1.5 px-2.5 text-xs font-bold rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 transition-colors inline-flex items-center gap-1"
                       >
-                        <HelpCircle size={12} /> Contact Admin
+                        <HelpCircle size={12} /> {cmsLogin.banners?.contactAdminBtn || 'Contact Admin'}
                       </a>
                     </div>
                   )}
@@ -583,7 +627,7 @@ export default function AstrologerAuthScreen() {
               <form onSubmit={handleRequestOtp} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-[#292522] uppercase tracking-wider mb-1.5">
-                    Registered Mobile Number
+                    {cmsLogin.mobileLabel || 'Registered Mobile Number'}
                   </label>
                   <div className="react-tel-input-custom">
                     <PhoneInput
@@ -594,7 +638,7 @@ export default function AstrologerAuthScreen() {
                         if (errorState) setErrorState(null);
                       }}
                       enableSearch={true}
-                      searchPlaceholder="Search country..."
+                      searchPlaceholder={cmsLogin.countrySearchPlaceholder || 'Search country...'}
                       inputProps={{
                         required: true,
                         autoFocus: true,
@@ -608,7 +652,7 @@ export default function AstrologerAuthScreen() {
                   </div>
                   <p className="text-3xs text-[#6B5E55] mt-2 flex items-center gap-1">
                     <ShieldCheck size={11} className="text-emerald-600 shrink-0" />
-                    Must match the mobile number submitted during your onboarding application.
+                    {cmsLogin.mobileSecurityNote || 'Must match the mobile number submitted during your onboarding application.'}
                   </p>
                 </div>
 
@@ -620,11 +664,11 @@ export default function AstrologerAuthScreen() {
                   {isLoading ? (
                     <div className="flex items-center gap-2">
                       <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      <span>Verifying Astrologer Status...</span>
+                      <span>{cmsLogin.sendingOtpBtn || 'Checking & Sending OTP...'}</span>
                     </div>
                   ) : (
                     <>
-                      <span>Send Verification Code</span>
+                      <span>{cmsLogin.sendOtpBtn || 'Send Verification Code'}</span>
                       <ArrowRight size={16} />
                     </>
                   )}
@@ -633,18 +677,18 @@ export default function AstrologerAuthScreen() {
 
               <div className="pt-4 border-t border-[#E5D9C8] text-center space-y-2">
                 <p className="text-xs text-[#6B5E55]">
-                  Not an onboarded astrologer yet?{' '}
+                  {cmsLogin.notOnboardedPrompt || 'Not an onboarded astrologer yet?'}{' '}
                   <Link href="/apply" className="font-bold text-[#713B32] hover:underline">
-                    Apply to join panel →
+                    {cmsLogin.applyButton || 'Apply to join panel →'}
                   </Link>
                 </p>
                 <p className="text-3xs text-[#6B5E55]/80">
-                  Questions regarding your onboarding status? Contact{' '}
+                  {cmsLogin.supportQuestionPrefix || 'Questions regarding your onboarding status? Contact'}{' '}
                   <a
-                    href="mailto:astropariharuk@gmail.com"
+                    href={`mailto:${supportEmail}`}
                     className="text-[#713B32] hover:underline font-semibold"
                   >
-                    astropariharuk@gmail.com
+                    {supportEmail}
                   </a>
                 </p>
               </div>
@@ -654,11 +698,11 @@ export default function AstrologerAuthScreen() {
             <div className="space-y-6 animate-fadeIn">
               <div className="text-center">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold mb-2">
-                  <CheckCircle2 size={13} /> Astrologer Account Verified
+                  <CheckCircle2 size={13} /> {cmsLogin.otpVerifiedBadge || 'Astrologer Account Verified'}
                 </div>
-                <h1 className="text-2xl font-bold text-[#292522]">Enter Code</h1>
+                <h1 className="text-2xl font-bold text-[#292522]">{cmsLogin.step2Title || 'Enter Code'}</h1>
                 <p className="text-xs sm:text-sm text-[#6B5E55] mt-1">
-                  We sent a 4-digit code to{' '}
+                  {cmsLogin.step2SubtitlePrefix || 'Verification code sent to'}{' '}
                   <span className="font-bold text-[#292522]">
                     +{phone}
                   </span>
@@ -672,7 +716,7 @@ export default function AstrologerAuthScreen() {
                   }}
                   className="text-xs font-bold text-[#713B32] hover:underline mt-1 inline-flex items-center gap-1"
                 >
-                  Edit mobile number
+                  {cmsLogin.editMobileBtn || '← Edit mobile number'}
                 </button>
               </div>
 
@@ -702,19 +746,19 @@ export default function AstrologerAuthScreen() {
                   {isLoading ? (
                     <div className="flex items-center gap-2">
                       <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      <span>Verifying Code...</span>
+                      <span>{cmsLogin.verifyingBtn || 'Verifying Code...'}</span>
                     </div>
                   ) : (
                     <>
                       <Sparkles size={16} />
-                      <span>Verify & Enter Portal</span>
+                      <span>{cmsLogin.verifyBtn || 'Verify & Enter Portal'}</span>
                     </>
                   )}
                 </button>
 
                 {/* Resend Code Action */}
                 <div className="flex items-center justify-between text-xs pt-1">
-                  <span className="text-[#6B5E55]">Didn&apos;t receive the SMS?</span>
+                  <span className="text-[#6B5E55]">{cmsLogin.didNotReceiveOtpText || "Didn't receive the SMS?"}</span>
                   {canResend ? (
                     <button
                       type="button"
@@ -722,11 +766,11 @@ export default function AstrologerAuthScreen() {
                       disabled={isLoading}
                       className="font-bold text-[#713B32] hover:underline flex items-center gap-1 cursor-pointer"
                     >
-                      <RotateCcw size={12} /> Resend OTP
+                      <RotateCcw size={12} /> {cmsLogin.resendBtn || 'Resend OTP'}
                     </button>
                   ) : (
                     <span className="text-muted-foreground font-medium flex items-center gap-1">
-                      <Clock size={12} /> Resend in {resendTimer}s
+                      <Clock size={12} /> {cmsLogin.resendPrefix || 'Resend in'} {resendTimer}s
                     </span>
                   )}
                 </div>
@@ -742,7 +786,7 @@ export default function AstrologerAuthScreen() {
                   }}
                   className="text-xs text-[#6B5E55] hover:text-[#292522] font-semibold transition-colors"
                 >
-                  ← Back to phone number entry
+                  {cmsLogin.backToPhoneEntryBtn || '← Back to phone number entry'}
                 </button>
               </div>
             </div>
@@ -772,10 +816,10 @@ export default function AstrologerAuthScreen() {
                     <Sparkles size={38} className="animate-float" />
                   </div>
                   <h3 className="text-2xl sm:text-3xl font-bold text-[#292522] mb-2">
-                    Namaste, {verifiedAstrologer?.name || 'Astrologer'} Ji! 🙏
+                    {cmsLogin.successDialog?.namastePrefix || 'Namaste,'} {verifiedAstrologer?.name || 'Astrologer'} {cmsLogin.successDialog?.namasteSuffix || 'Ji! 🙏'}
                   </h3>
                   <p className="text-sm text-[#6B5E55] mb-4">
-                    Your credentials have been verified. Launching your Astrologer Dashboard...
+                    {cmsLogin.successDialog?.subtitle || 'Your credentials have been verified. Launching your Astrologer Dashboard...'}
                   </p>
                   <div className="w-full bg-[#EDE4D5] h-1.5 rounded-full overflow-hidden">
                     <div className="bg-[#713B32] h-full animate-progress" />

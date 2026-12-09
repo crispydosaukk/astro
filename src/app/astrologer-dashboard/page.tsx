@@ -51,7 +51,13 @@ function AstrologerDashboardContent() {
   const [daysRemaining, setDaysRemaining] = useState<number>(0);
   const [isProbationExpired, setIsProbationExpired] = useState<boolean>(false);
   const [consultationsCompleted, setConsultationsCompleted] = useState<number>(0);
-  const [consultationTarget, setConsultationTarget] = useState<number>(25);
+  const [consultationTarget, setConsultationTarget] = useState<number>(
+    Number(DEFAULT_APP_SCREENS_CMS.astrologerDashboard.defaultProbationTarget || 25)
+  );
+  const hasCustomMonthsRef = React.useRef(false);
+  const hasCustomTargetRef = React.useRef(false);
+  const hasExplicitEndDateRef = React.useRef(false);
+  const profileStartIsoRef = React.useRef<string>('');
   const [rating, setRating] = useState<number>(0);
   const [reviewsCount, setReviewsCount] = useState<number>(0);
   const [todayEarnings, setTodayEarnings] = useState<number>(0);
@@ -72,11 +78,27 @@ function AstrologerDashboardContent() {
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
 
   useEffect(() => {
-    fetch('/api/app-dynamic/screens-config')
+    fetch(`/api/app-dynamic/screens-config?section=astrologerDashboard&_t=${Date.now()}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
-        if (d?.success && d?.config?.astrologerDashboard) {
-          setCmsDash(d.config.astrologerDashboard);
+        const incoming = d?.data || d?.config?.astrologerDashboard;
+        if (d?.success && incoming) {
+          setCmsDash((prev) => ({ ...prev, ...incoming }));
+          const nextMonths = Number(incoming.defaultProbationMonths || 3);
+          const nextTarget = Number(incoming.defaultProbationTarget || 25);
+          if (!hasCustomMonthsRef.current) {
+            setProbationMonths(nextMonths);
+            if (!hasExplicitEndDateRef.current && profileStartIsoRef.current) {
+              const startMs = new Date(profileStartIsoRef.current).getTime();
+              const endMs = startMs + nextMonths * 30 * 24 * 60 * 60 * 1000;
+              const diff = Math.max(0, Math.ceil((endMs - Date.now()) / (1000 * 60 * 60 * 24)));
+              setProbationEndDate(new Date(endMs).toISOString());
+              setDaysRemaining(diff);
+            }
+          }
+          if (!hasCustomTargetRef.current) {
+            setConsultationTarget(nextTarget);
+          }
         }
       })
       .catch(() => {});
@@ -121,21 +143,28 @@ function AstrologerDashboardContent() {
           setAvatarUrl(data.profileImageUrl || data.avatar || '');
           if (data.fullTimeApprovalRequested) setRequestSent(true);
 
-          const status = data.status || data.lifecycleStatus || 'probation';
+          const status = String(data.status || data.lifecycleStatus || 'probation').toLowerCase();
           const fullTime = Boolean(
             data.isFullTimeApproved || status === 'full_time' || status === 'verified'
           );
           setAstrologerStatus(fullTime ? 'full_time' : 'probation');
           setIsFullTimeApproved(fullTime);
 
-          const months = Number(data.probationMonths || 3);
+          hasCustomMonthsRef.current = Boolean(data.probationMonths);
+          hasCustomTargetRef.current = Boolean(data.probationTarget);
+          hasExplicitEndDateRef.current = Boolean(data.probationEndDate);
+
+          const months = Number(data.probationMonths || cmsDash.defaultProbationMonths || 3);
           setProbationMonths(months);
           if (data.probationTarget) {
             setConsultationTarget(Number(data.probationTarget));
+          } else {
+            setConsultationTarget(Number(cmsDash.defaultProbationTarget || 25));
           }
 
-          const startIso = data.appliedAt || data.createdAt || data.updatedAt;
-          const start = startIso ? new Date(startIso) : new Date();
+          const startIso = data.appliedAt || data.createdAt || data.updatedAt || new Date().toISOString();
+          profileStartIsoRef.current = startIso;
+          const start = new Date(startIso);
           const end = data.probationEndDate
             ? new Date(data.probationEndDate)
             : new Date(start.getTime() + months * 30 * 24 * 60 * 60 * 1000);
@@ -145,7 +174,7 @@ function AstrologerDashboardContent() {
           const diff = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
           setDaysRemaining(diff);
 
-          if (diff <= 0 && !fullTime && status === 'probation') {
+          if (diff <= 0 && !fullTime) {
             setIsProbationExpired(true);
             setIsOnline(false);
           } else {
@@ -392,11 +421,15 @@ function AstrologerDashboardContent() {
         {
           fullTimeApprovalRequested: true,
           fullTimeApprovalRequestedAt: new Date().toISOString(),
+          consultationsCount: consultationsCompleted,
         },
         { merge: true }
       ).catch(() => {});
     }
-    toast.success('Full-Time Approval request dispatched to the Admin Verification Committee!');
+    toast.success(
+      cmsDash.fullTimeRequestSentToast ||
+        'Full-Time Approval request dispatched to the Admin Verification Committee!'
+    );
   };
 
   if (isAuthenticated === null) {
@@ -427,14 +460,16 @@ function AstrologerDashboardContent() {
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-xl font-bold text-foreground">
-                    Probation Period Concluded — Full-Time Approval Required
+                    {cmsDash.probationExpiredTitle || 'Probation Period Concluded — Full-Time Approval Required'}
                   </h2>
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                    Dashboard Consultation Locked
+                    {cmsDash.probationLockedBadge || 'Dashboard Consultation Locked'}
                   </span>
                 </div>
                 <p className="text-sm text-muted-foreground max-w-3xl leading-relaxed">
-                  Your assigned <strong>{probationMonths}-month supervised probation period</strong> has reached its conclusion. Per platform compliance policy, your live consultation availability is currently paused until the <strong>Verification Committee</strong> reviews your probation performance and grants <strong>Full-Time Astrologer Approval</strong>.
+                  {(cmsDash.probationExpiredDesc ||
+                    'Your {months}-month supervised probation period has concluded. Request Full-Time Approval from the Verification Committee to unlock live consultations.'
+                  ).replace(/\{months\}/g, String(probationMonths))}
                 </p>
               </div>
             </div>
@@ -447,12 +482,12 @@ function AstrologerDashboardContent() {
               {requestSent ? (
                 <>
                   <CheckCircle2 size={14} className="text-emerald-400" />
-                  <span>Approval Requested</span>
+                  <span>{cmsDash.approvalRequestedBtn || '✓ Approval Requested'}</span>
                 </>
               ) : (
                 <>
                   <Send size={14} />
-                  <span>Request Full-Time Approval</span>
+                  <span>{cmsDash.requestApprovalBtn || 'Request Full-Time Approval'}</span>
                 </>
               )}
             </button>
@@ -461,21 +496,37 @@ function AstrologerDashboardContent() {
           {/* Performance Audit Metrics */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-amber-500/20 text-xs">
             <div className="p-3 bg-card rounded-xl border border-border">
-              <p className="text-2xs text-muted-foreground font-semibold uppercase">Trial Consultations</p>
-              <p className="text-lg font-bold text-foreground mt-0.5">{consultationsCompleted} / {consultationTarget} Calls</p>
-              <p className="text-2xs text-emerald-600 font-semibold mt-0.5">Audit Target Achieved</p>
+              <p className="text-2xs text-muted-foreground font-semibold uppercase">
+                {cmsDash.probationTrialConsultationsLabel || 'Trial Consultations'}
+              </p>
+              <p className="text-lg font-bold text-foreground mt-0.5">
+                {consultationsCompleted} / {consultationTarget} {cmsDash.probationCallsSuffix || 'Calls'}
+              </p>
+              <p className="text-2xs text-emerald-600 font-semibold mt-0.5">
+                {cmsDash.probationTargetAchievedLabel || 'Audit Target Achieved'}
+              </p>
             </div>
 
             <div className="p-3 bg-card rounded-xl border border-border">
-              <p className="text-2xs text-muted-foreground font-semibold uppercase">Probation Quality Rating</p>
+              <p className="text-2xs text-muted-foreground font-semibold uppercase">
+                {cmsDash.probationQualityRatingLabel || 'Probation Quality Rating'}
+              </p>
               <p className="text-lg font-bold text-amber-600 dark:text-amber-400 mt-0.5">★ {rating} / 5.0</p>
-              <p className="text-2xs text-emerald-600 font-semibold mt-0.5">High Client Satisfaction</p>
+              <p className="text-2xs text-emerald-600 font-semibold mt-0.5">
+                {cmsDash.probationHighSatisfactionLabel || 'High Client Satisfaction'}
+              </p>
             </div>
 
             <div className="p-3 bg-card rounded-xl border border-border">
-              <p className="text-2xs text-muted-foreground font-semibold uppercase">Committee Review</p>
-              <p className="text-lg font-bold text-foreground mt-0.5">Pending Admin Sign-off</p>
-              <p className="text-2xs text-muted-foreground mt-0.5">Response expected in 24-48 hours</p>
+              <p className="text-2xs text-muted-foreground font-semibold uppercase">
+                {cmsDash.probationCommitteeReviewLabel || 'Committee Review'}
+              </p>
+              <p className="text-lg font-bold text-foreground mt-0.5">
+                {cmsDash.probationPendingSignoffLabel || 'Pending Admin Sign-off'}
+              </p>
+              <p className="text-2xs text-muted-foreground mt-0.5">
+                {cmsDash.probationResponseEtaLabel || 'Response expected in 24-48 hours'}
+              </p>
             </div>
           </div>
         </div>
@@ -489,31 +540,56 @@ function AstrologerDashboardContent() {
               <Clock size={20} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm font-bold text-foreground">
-                  Supervised Probation Period Active
+                  {cmsDash.probationBannerTitle || 'Probation Audit Track'}
                 </span>
                 <span className="text-2xs font-extrabold px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">
-                  {daysRemaining} Days Remaining ({probationMonths}-Month Trial)
+                  {daysRemaining} {cmsDash.probationDaysLeftSuffix || 'Days Left'} ({probationMonths}-Mo {cmsDash.probationTrialLabel || 'Trial'})
                 </span>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Your live consultations and client ratings are under active supervised quality audit. Complete {consultationTarget} trial consultations for Full-Time conversion.
+                {(cmsDash.probationActiveSubtitle ||
+                  'Your live consultations and client ratings are under active supervised quality audit. Complete {target} trial consultations for Full-Time conversion.'
+                ).replace(/\{target\}/g, String(consultationTarget))}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-xs">
+          <div className="flex items-center gap-4 text-xs flex-wrap">
             <div className="text-right">
-              <span className="text-muted-foreground block text-2xs uppercase">Progress</span>
-              <span className="font-bold text-foreground">{consultationsCompleted}/{consultationTarget} Completed</span>
+              <span className="text-muted-foreground block text-2xs uppercase">
+                {cmsDash.probationProgressPrefix || 'Trial Progress:'}
+              </span>
+              <span className="font-bold text-foreground">
+                {consultationsCompleted}/{consultationTarget} {cmsDash.probationProgressSuffix || 'Consultations Completed'}
+              </span>
             </div>
             <div className="w-24 h-2 bg-muted rounded-full overflow-hidden">
               <div
                 className="h-full bg-primary rounded-full transition-all"
-                style={{ width: `${Math.min(100, (consultationsCompleted / consultationTarget) * 100)}%` }}
+                style={{ width: `${Math.min(100, (consultationsCompleted / Math.max(1, consultationTarget)) * 100)}%` }}
               />
             </div>
+            {consultationsCompleted >= consultationTarget && (
+              <button
+                onClick={handleRequestFullTime}
+                disabled={requestSent}
+                className="px-4 py-2 rounded-xl font-bold btn-primary text-xs flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-60"
+              >
+                {requestSent ? (
+                  <>
+                    <CheckCircle2 size={13} className="text-emerald-400" />
+                    <span>{cmsDash.approvalRequestedBtn || '✓ Approval Requested'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Send size={13} />
+                    <span>{cmsDash.requestApprovalBtn || 'Request Full-Time Approval'}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -523,10 +599,10 @@ function AstrologerDashboardContent() {
         <div className="px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-300">
           <span className="font-semibold flex items-center gap-1.5">
             <CheckCircle2 size={15} className="text-emerald-600" />
-            Verified Full-Time Astrologer • Full platform consultation privileges active
+            {cmsDash.fullTimeBannerTitle || 'Verified Full-Time Astrologer • Full consultation privileges active'}
           </span>
           <span className="font-bold text-2xs uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
-            Full-Time Certified
+            {cmsDash.fullTimeCertifiedBadge || 'Full-Time Certified'}
           </span>
         </div>
       )}

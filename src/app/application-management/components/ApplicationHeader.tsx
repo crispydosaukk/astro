@@ -16,7 +16,7 @@ interface ApplicationHeaderProps {
   onExport: () => void;
 }
 
-const appStatuses = ['All', 'Started', 'Draft', 'Submitted', 'Under Screening', 'Assessment Pending', 'Interview Pending', 'Human Review', 'Approved', 'Rejected'];
+const appStatuses = ['All', 'Started', 'Draft', 'Submitted', 'Under Screening', 'Assessment Pending', 'Interview Pending', 'Human Review', 'Approved', 'Suspended', 'Rejected'];
 const reviewers = ['All Reviewers', 'Unassigned', 'Priya Nair', 'Suresh Menon', 'Kavitha Rajan'];
 
 export default function ApplicationHeader({

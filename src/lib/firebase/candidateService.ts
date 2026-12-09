@@ -375,14 +375,26 @@ export async function updateCandidateStatus(
         if (candSnap.exists()) {
           const cand = candSnap.data();
           const astRef = doc(db, 'astrologers', id);
+          const existingAst = await getDoc(astRef);
+          const existingData = existingAst.exists() ? existingAst.data() : {};
+          const pMonths = Number(existingData.probationMonths || cand.probationMonths || 3);
+          const pTarget = Number(existingData.probationTarget || cand.probationTarget || 25);
+          const defaultEndDate =
+            existingData.probationEndDate ||
+            cand.probationEndDate ||
+            new Date(Date.now() + pMonths * 30 * 24 * 60 * 60 * 1000).toISOString();
+
           await setDoc(astRef, {
             id,
             name: cand.name,
             email: cand.email,
             phone: cand.phone,
-            status: 'approved',
+            status: existingData.isFullTimeApproved ? 'full_time' : (existingData.status || 'probation'),
             isVerified: true,
-            probationEndDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+            isFullTimeApproved: Boolean(existingData.isFullTimeApproved),
+            probationMonths: pMonths,
+            probationTarget: pTarget,
+            probationEndDate: defaultEndDate,
             updatedAt: serverTimestamp(),
           }, { merge: true });
         }

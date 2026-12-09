@@ -6,6 +6,10 @@ import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth
 import { doc, onSnapshot } from 'firebase/firestore';
 import AstrologerSidebar from './components/AstrologerSidebar';
 import { Loader2, ShieldAlert, Ban, Mail, LogOut } from 'lucide-react';
+import {
+  DEFAULT_APP_SCREENS_CMS,
+  type AppScreensCmsConfig,
+} from '@/lib/appScreensCmsConfig';
 
 interface BlockedState {
   type: 'suspended' | 'deactivated';
@@ -17,7 +21,32 @@ export default function AstrologerDashboardLayout({ children }: { children: Reac
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [blockedState, setBlockedState] = useState<BlockedState | null>(null);
+  const [cmsDash, setCmsDash] = useState<AppScreensCmsConfig['astrologerDashboard']>(
+    DEFAULT_APP_SCREENS_CMS.astrologerDashboard
+  );
+  const [supportEmail, setSupportEmail] = useState(
+    DEFAULT_APP_SCREENS_CMS.astrologerDashboard.blockedSupportEmail || 'admin@astroparihar.com'
+  );
   const router = useRouter();
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/app-dynamic/screens-config?_t=${Date.now()}`, { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!active || !json?.success || !json.config) return;
+        const dash = json.config.astrologerDashboard || {};
+        const login = json.config.astrologerLogin || {};
+        setCmsDash((prev) => ({ ...prev, ...dash }));
+        setSupportEmail(
+          dash.blockedSupportEmail || login.adminSupportEmail || 'admin@astroparihar.com'
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let unsubDoc: (() => void) | null = null;
@@ -149,22 +178,25 @@ export default function AstrologerDashboardLayout({ children }: { children: Reac
               {isSuspended ? 'Account Suspended' : 'Account Deactivated'}
             </span>
             <h1 className="text-2xl font-extrabold text-foreground">
-              Astrologer Dashboard Access Disabled
+              {isSuspended
+                ? (cmsDash.blockedSuspendedTitle || 'Astrologer Dashboard Access Disabled')
+                : (cmsDash.blockedDeactivatedTitle || 'Astrologer Dashboard Access Disabled')}
             </h1>
             <p className="text-sm text-muted-foreground leading-relaxed">
               {blockedState.reason}
             </p>
             <p className="text-xs text-muted-foreground pt-1">
-              You have been signed out automatically and your profile is hidden from the customer app and website until reactivated by an administrator.
+              {cmsDash.blockedDescription ||
+                'You have been signed out automatically and your profile is hidden from the customer app and website until reactivated by an administrator.'}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
             <a
-              href="mailto:astropariharuk@gmail.com?subject=Astrologer%20Account%20Suspension%20Support"
+              href={`mailto:${supportEmail}?subject=Astrologer%20Account%20Suspension%20Support`}
               className="flex-1 py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-all"
             >
               <Mail size={15} />
-              Contact Admin Support
+              {cmsDash.blockedContactSupportBtn || 'Contact Admin Support'}
             </a>
             <button
               type="button"
@@ -177,7 +209,7 @@ export default function AstrologerDashboardLayout({ children }: { children: Reac
               className="flex-1 py-3 px-4 rounded-xl border border-border bg-muted hover:bg-muted/80 text-foreground text-xs font-bold inline-flex items-center justify-center gap-2 transition-all"
             >
               <LogOut size={15} />
-              Return to Login
+              {cmsDash.blockedReturnLoginBtn || 'Return to Login'}
             </button>
           </div>
         </div>

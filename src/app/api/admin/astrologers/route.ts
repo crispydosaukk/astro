@@ -77,7 +77,13 @@ function normalizeAstrologerRecord(id: string, data: Record<string, any>) {
     isActive,
     isSuspended,
     isFeatured: Boolean(data.isFeatured),
-    isFullTimeApproved: Boolean(data.isFullTimeApproved || status === 'full_time'),
+    isFullTimeApproved: Boolean(data.isFullTimeApproved || status === 'full_time' || status === 'verified'),
+    probationMonths: Number(data.probationMonths) || 3,
+    probationTarget: Number(data.probationTarget) || 25,
+    probationEndDate: String(data.probationEndDate || ''),
+    fullTimeApprovalRequested: Boolean(data.fullTimeApprovalRequested),
+    fullTimeApprovalRequestedAt: String(data.fullTimeApprovalRequestedAt || ''),
+    realCompletedConsultations: 0,
     dashboardDisabled: Boolean(data.dashboardDisabled || isSuspended || !isActive),
     showOnWebsite,
     suspensionReason: data.suspensionReason || '',
@@ -126,6 +132,20 @@ export async function GET(req: NextRequest) {
     const snap = await adminDb.collection('astrologers').get();
     const list: ReturnType<typeof normalizeAstrologerRecord>[] = [];
 
+    const completedMap = new Map<string, number>();
+    try {
+      const cSnap = await adminDb
+        .collection('consultations')
+        .where('status', '==', 'completed')
+        .get();
+      cSnap.docs.forEach((cDoc: any) => {
+        const astId = String(cDoc.data()?.astrologerId || '').trim();
+        if (astId) {
+          completedMap.set(astId, (completedMap.get(astId) || 0) + 1);
+        }
+      });
+    } catch {}
+
     snap.docs.forEach((docSnap: any) => {
       const data = docSnap.data() || {};
       const status = String(data.status || '').toLowerCase().trim();
@@ -135,7 +155,12 @@ export async function GET(req: NextRequest) {
         Boolean(data.isVerified || data.isSuspended || data.previousStatus);
 
       if (isManaged) {
-        list.push(normalizeAstrologerRecord(docSnap.id, data));
+        const rec = normalizeAstrologerRecord(docSnap.id, data);
+        rec.realCompletedConsultations = Math.max(
+          Number(data.consultationsCount || 0),
+          completedMap.get(docSnap.id) || 0
+        );
+        list.push(rec);
       }
     });
 
@@ -376,6 +401,8 @@ export async function POST(req: NextRequest) {
         isActive: false,
         dashboardDisabled: true,
         status: 'suspended',
+        lifecycleStatus: 'suspended',
+        applicationStatus: 'Suspended',
         suspensionReason: reason,
         suspendedAt: nowIso,
         showOnWebsite: false,
@@ -414,6 +441,8 @@ export async function POST(req: NextRequest) {
         isActive: true,
         dashboardDisabled: false,
         status: restoredStatus,
+        lifecycleStatus: restoredStatus === 'full_time' ? 'verified' : 'probation',
+        applicationStatus: 'Approved',
         suspensionReason: '',
         showOnWebsite: true,
         isPublished: true,
@@ -443,6 +472,8 @@ export async function POST(req: NextRequest) {
     if (action === 'approve_full_time') {
       const patch = {
         isFullTimeApproved: true,
+        fullTimeApprovalRequested: false,
+        fullTimeApprovedAt: nowIso,
         isVerified: true,
         isSuspended: false,
         isActive: true,
@@ -452,17 +483,66 @@ export async function POST(req: NextRequest) {
         status: 'full_time',
         lifecycleStatus: 'full_time',
         previousStatus: 'full_time',
+        badge: existing.badge && existing.badge !== 'Probation' ? existing.badge : 'Verified Expert',
         updatedAt: nowIso,
       };
       await docRef.set(patch, { merge: true });
       await mirrorCandidateStatus(astrologerId, {
         isFullTimeApproved: true,
+        fullTimeApprovalRequested: false,
         isVerified: true,
         isSuspended: false,
         isActive: true,
         dashboardDisabled: false,
         status: 'full_time',
         lifecycleStatus: 'full_time',
+        updatedAt: nowIso,
+      });
+      return NextResponse.json({
+        success: true,
+        astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
+      });
+    }
+
+    // 6B. Extend Probation Period
+    if (action === 'extend_probation') {
+      const extensionDays = Math.max(
+        1,
+        Number(body.extensionDays) || Number(body.extensionMonths || 1) * 30
+      );
+      const currentEndMs = existing.probationEndDate
+        ? Math.max(Date.now(), new Date(existing.probationEndDate).getTime())
+        : Date.now();
+      const nextEndDate =
+        typeof body.probationEndDate === 'string' && body.probationEndDate.trim()
+          ? new Date(body.probationEndDate.trim()).toISOString()
+          : new Date(currentEndMs + extensionDays * 24 * 60 * 60 * 1000).toISOString();
+      const patch = {
+        status: 'probation',
+        lifecycleStatus: 'probation',
+        isFullTimeApproved: false,
+        fullTimeApprovalRequested: false,
+        isActive: true,
+        isSuspended: false,
+        dashboardDisabled: false,
+        probationEndDate: nextEndDate,
+        probationMonths:
+          body.probationMonths !== undefined
+            ? Math.max(1, Number(body.probationMonths) || 3)
+            : Number(existing.probationMonths || 3),
+        probationTarget:
+          body.probationTarget !== undefined
+            ? Math.max(1, Number(body.probationTarget) || 25)
+            : Number(existing.probationTarget || 25),
+        updatedAt: nowIso,
+      };
+      await docRef.set(patch, { merge: true });
+      await mirrorCandidateStatus(astrologerId, {
+        status: 'probation',
+        lifecycleStatus: 'probation',
+        isFullTimeApproved: false,
+        fullTimeApprovalRequested: false,
+        probationEndDate: nextEndDate,
         updatedAt: nowIso,
       });
       return NextResponse.json({
@@ -527,8 +607,32 @@ export async function POST(req: NextRequest) {
         patch.showOnWebsite = Boolean(updates.showOnWebsite);
         patch.isPublished = Boolean(updates.showOnWebsite);
       }
+      if (updates.probationMonths !== undefined) {
+        patch.probationMonths = Math.max(1, Number(updates.probationMonths) || 3);
+      }
+      if (updates.probationTarget !== undefined) {
+        patch.probationTarget = Math.max(1, Number(updates.probationTarget) || 25);
+      }
+      if (typeof updates.probationEndDate === 'string' && updates.probationEndDate.trim()) {
+        const parsedDate = new Date(updates.probationEndDate.trim());
+        if (!Number.isNaN(parsedDate.getTime())) {
+          patch.probationEndDate = parsedDate.toISOString();
+        }
+      }
 
       await docRef.set(patch, { merge: true });
+      if (
+        patch.probationMonths !== undefined ||
+        patch.probationTarget !== undefined ||
+        patch.probationEndDate !== undefined
+      ) {
+        await mirrorCandidateStatus(astrologerId, {
+          ...(patch.probationMonths !== undefined ? { probationMonths: patch.probationMonths } : {}),
+          ...(patch.probationTarget !== undefined ? { probationTarget: patch.probationTarget } : {}),
+          ...(patch.probationEndDate !== undefined ? { probationEndDate: patch.probationEndDate } : {}),
+          updatedAt: nowIso,
+        });
+      }
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),

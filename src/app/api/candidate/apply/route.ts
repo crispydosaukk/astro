@@ -73,9 +73,11 @@ export async function POST(req: NextRequest) {
       proctorLogs = [],
       isDisqualified = false,
       disqualificationReason = '',
-      // 100% Dynamic Custom Form Fields
+      // 100% Dynamic Custom Form Fields & Declarations
       customFields = [],
       customFieldMap = {},
+      declarationsAccepted = false,
+      acceptedDeclarations = [],
     } = body;
 
     if (!name || !phone) {
@@ -231,6 +233,11 @@ export async function POST(req: NextRequest) {
       otherDocuments: safeOtherDocs,
       customFields: normalizedCustomFields,
       customFieldMap: customFieldMap && typeof customFieldMap === 'object' ? customFieldMap : {},
+      declarationsAccepted: Boolean(declarationsAccepted),
+      acceptedDeclarations: Array.isArray(acceptedDeclarations)
+        ? acceptedDeclarations.slice(0, 20).map((d: any) => String(d || ''))
+        : [],
+      declarationsAcceptedAt: declarationsAccepted ? new Date().toISOString() : null,
       languages,
       aiScore: isDisqualified ? 0 : overallScore,
       theoryScore: safeTheory,
