@@ -25,6 +25,7 @@ import {
   getDocs,
   getDoc,
   updateDoc,
+  setDoc,
   doc,
   onSnapshot,
 } from 'firebase/firestore';
@@ -55,6 +56,7 @@ export default function CallPage() {
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
   const [isJoined, setIsJoined] = useState(false);
   const isJoinedRef = useRef(false);
+  const endedLocallyRef = useRef(false);
   const [activeConsultationId, setActiveConsultationId] = useState<string | null>(null);
   const [isCustomerRole, setIsCustomerRole] = useState(false);
 
@@ -78,14 +80,26 @@ export default function CallPage() {
           docData.status === 'cancelled' ||
           docData.status === 'declined'
         ) {
-          console.log('Consultation status changed to ended in database.');
+          if (endedLocallyRef.current) return;
+          const endedByRole = String(docData.endedBy || '').toLowerCase();
           try {
             (window as any).__apStopCallAudio?.();
           } catch {}
           if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
-            (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+            (window as any).ReactNativeWebView.postMessage(
+              JSON.stringify({ type: 'PEER_ENDED', endedBy: endedByRole || undefined })
+            );
             return;
           }
+          const msg =
+            endedByRole === 'astrologer'
+              ? 'Astrologer ended the consultation call.'
+              : endedByRole === 'customer'
+              ? 'Customer ended the consultation call.'
+              : docData.status === 'cancelled'
+              ? 'Consultation call was cancelled.'
+              : 'The consultation call has ended.';
+          toast.info(msg);
           const isAstrologer =
             paramRole === 'astrologer' ||
             window.location.href.includes('astrologer') ||
@@ -327,6 +341,8 @@ export default function CallPage() {
               triggerWebRtcFallback('Zego left before joining');
               return;
             }
+            endedLocallyRef.current = true;
+            const localRole = isAstrologer ? 'astrologer' : 'customer';
             try {
               document.querySelectorAll('audio, video').forEach((el: any) => {
                 el.pause?.();
@@ -342,15 +358,25 @@ export default function CallPage() {
 
               if (!querySnapshot.empty) {
                 const docRef = doc(db, 'consultations', querySnapshot.docs[0].id);
-                await updateDoc(docRef, { status: 'completed' });
-                console.log('Consultation marked as completed in database.');
+                await updateDoc(docRef, {
+                  status: 'completed',
+                  endedBy: localRole,
+                  completedAt: new Date().toISOString(),
+                });
               }
+              await setDoc(
+                doc(db, 'webrtc_rooms', String(roomID)),
+                { status: 'ended', endedBy: localRole, endedAt: new Date().toISOString() },
+                { merge: true }
+              );
             } catch (error) {
               console.error('Failed to update consultation status:', error);
             }
 
             if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
-              (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+              (window as any).ReactNativeWebView.postMessage(
+                JSON.stringify({ type: 'CALL_ENDED', endedBy: localRole })
+              );
               return;
             }
 
@@ -581,14 +607,30 @@ export default function CallPage() {
 
           <button
             onClick={async () => {
+              endedLocallyRef.current = true;
+              const localRole = isAstrologerUser ? 'astrologer' : 'customer';
+              try {
+                (window as any).__apStopCallAudio?.();
+              } catch {}
               if (activeConsultationId) {
                 try {
                   const docRef = doc(db, 'consultations', activeConsultationId);
-                  await updateDoc(docRef, { status: 'completed' });
+                  await updateDoc(docRef, {
+                    status: 'completed',
+                    endedBy: localRole,
+                    completedAt: new Date().toISOString(),
+                  });
                 } catch (e) {
                   console.error(e);
                 }
               }
+              try {
+                await setDoc(
+                  doc(db, 'webrtc_rooms', String(roomID)),
+                  { status: 'ended', endedBy: localRole, endedAt: new Date().toISOString() },
+                  { merge: true }
+                );
+              } catch {}
               router.push(isAstrologerUser ? '/astrologer-dashboard' : '/');
             }}
             className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-full transition-colors cursor-pointer"
@@ -606,15 +648,40 @@ export default function CallPage() {
             role={isAstrologerUser ? 'astrologer' : 'customer'}
             userName={rtcUserName}
             isAudioCall={rtcAudioOnly}
+            onPeerEnded={(endedBy) => {
+              endedLocallyRef.current = true;
+              if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
+                (window as any).ReactNativeWebView.postMessage(
+                  JSON.stringify({ type: 'PEER_ENDED', endedBy: endedBy || undefined })
+                );
+                return;
+              }
+              toast.info(
+                endedBy === 'astrologer'
+                  ? 'Astrologer ended the consultation call.'
+                  : endedBy === 'customer'
+                  ? 'Customer ended the consultation call.'
+                  : 'The consultation call has ended.'
+              );
+              router.push(isAstrologerUser ? '/astrologer-dashboard' : '/');
+            }}
             onEndCall={async () => {
+              endedLocallyRef.current = true;
+              const localRole = isAstrologerUser ? 'astrologer' : 'customer';
               if (activeConsultationId) {
                 try {
                   const docRef = doc(db, 'consultations', activeConsultationId);
-                  await updateDoc(docRef, { status: 'completed' });
+                  await updateDoc(docRef, {
+                    status: 'completed',
+                    endedBy: localRole,
+                    completedAt: new Date().toISOString(),
+                  });
                 } catch {}
               }
               if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
-                (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
+                (window as any).ReactNativeWebView.postMessage(
+                  JSON.stringify({ type: 'CALL_ENDED', endedBy: localRole })
+                );
                 return;
               }
               router.push(isAstrologerUser ? '/astrologer-dashboard' : '/');

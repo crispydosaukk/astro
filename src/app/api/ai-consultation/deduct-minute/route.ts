@@ -26,7 +26,12 @@ export async function POST(req: Request) {
       }
 
       const customerId = sessionData.customerId;
-      const pricePerMin = sessionData.pricePerMin || 20;
+      const rawRate = Number(sessionData.pricePerMin || 25);
+      // Normalize legacy USD sessions (where pricePerMin was stored in USD < 5) into INR base units
+      const pricePerMin =
+        sessionData.currency === 'USD' && rawRate > 0 && rawRate < 5
+          ? Math.max(1, Math.round(rawRate / 0.012))
+          : rawRate;
       const txId = sessionData.walletTransactionId;
 
       const userRef = adminDb.collection('users').doc(customerId);
@@ -93,6 +98,7 @@ export async function POST(req: Request) {
           const walletTxRef = userRef.collection('wallet_transactions').doc(txId);
           transaction.update(walletTxRef, {
             amount: newTotalAmount,
+            currency: 'INR',
             description: `AI Consultation (${newBilledMinutes} mins) with ${sessionData.astrologerName}`,
           });
         }

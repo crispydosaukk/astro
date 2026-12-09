@@ -59,6 +59,7 @@ export async function POST(req: Request) {
     const txDoc = await adminDb.collection('users').doc(userId).collection('wallet_transactions').add({
       userId,
       amount: numAmount,
+      currency: 'INR',
       type: 'debit',
       description: `Service Order: ${serviceTitle}`,
       serviceId,

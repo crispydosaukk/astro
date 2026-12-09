@@ -96,8 +96,8 @@ function WalletContent() {
         return;
       }
 
-      // Convert user input amount to base INR amount for Razorpay
-      const finalInrAmount = isUSD ? Math.round(numAmount * 85) : Math.round(numAmount);
+      // Convert user input amount to base INR amount for Razorpay (1 INR = 0.012 USD across Web & App)
+      const finalInrAmount = isUSD ? Math.round(numAmount / 0.012) : Math.round(numAmount);
 
       const res = await fetch('/api/create-razorpay-order', {
         method: 'POST',
@@ -399,7 +399,9 @@ function WalletContent() {
                           className={`font-bold text-sm ${tx.status === 'failed' ? 'text-red-500 line-through opacity-70' : tx.type === 'credit' ? 'text-green-700' : 'text-[#292522]'}`}
                         >
                           {tx.type === 'credit' ? '+' : '-'}
-                          {formatPrice(tx.amount)}
+                          {tx.currency === 'USD'
+                            ? formatPrice(Math.round((Number(tx.amount) || 0) / 0.012), Number(tx.amount) || 0)
+                            : formatPrice(tx.amount)}
                         </p>
                         <p
                           className={`text-xs capitalize font-bold ${tx.status === 'failed' ? 'text-red-500' : 'text-[#6B5E55]'}`}

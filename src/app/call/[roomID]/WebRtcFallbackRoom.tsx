@@ -19,6 +19,7 @@ interface WebRtcFallbackRoomProps {
   userName: string;
   isAudioCall: boolean;
   onEndCall: () => void;
+  onPeerEnded?: (endedBy?: string) => void;
 }
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -26,7 +27,13 @@ const ICE_SERVERS: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
+  iceCandidatePoolSize: 4,
+  bundlePolicy: 'max-bundle',
+  rtcpMuxPolicy: 'require',
 };
 
 export default function WebRtcFallbackRoom({
@@ -35,12 +42,16 @@ export default function WebRtcFallbackRoom({
   userName,
   isAudioCall,
   onEndCall,
+  onPeerEnded,
 }: WebRtcFallbackRoomProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const dataChannelRef = useRef<RTCDataChannel | null>(null);
+  const onPeerEndedRef = useRef(onPeerEnded);
+  onPeerEndedRef.current = onPeerEnded;
 
   const [statusText, setStatusText] = useState('Connecting camera & microphone...');
   const [peerConnected, setPeerConnected] = useState(false);
@@ -51,12 +62,72 @@ export default function WebRtcFallbackRoom({
 
   useEffect(() => {
     let cancelled = false;
+    let ending = false;
     const unsubs: Array<() => void> = [];
     const seenCandidates = new Set<string>();
     const pendingRemoteIce: RTCIceCandidateInit[] = [];
     let offerEpoch = 0;
+    let appliedAnswerEpoch = 0;
+    let lastRestartReqAt = 0;
+    let isRestartingIce = false;
+    let iceRestartCount = 0;
+    let keepAliveTimer: any = null;
+    let disconnectedTimer: any = null;
+    let wakeLockSentinel: any = null;
+    let audioKeepAliveCtx: AudioContext | null = null;
+
+    const acquireWakeLock = async () => {
+      try {
+        const wl = (navigator as any)?.wakeLock;
+        if (wl?.request && !wakeLockSentinel) {
+          wakeLockSentinel = await wl.request('screen');
+          wakeLockSentinel?.addEventListener?.('release', () => {
+            wakeLockSentinel = null;
+          });
+        }
+      } catch {}
+    };
+
+    const startAudioContextKeepAlive = () => {
+      try {
+        const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!Ctx || audioKeepAliveCtx) return;
+        const ctx: AudioContext = new Ctx();
+        audioKeepAliveCtx = ctx;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        gain.gain.value = 0.00001;
+        osc.frequency.value = 30;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+      } catch {}
+    };
 
     const cleanupMedia = () => {
+      if (keepAliveTimer) {
+        clearInterval(keepAliveTimer);
+        keepAliveTimer = null;
+      }
+      if (disconnectedTimer) {
+        clearTimeout(disconnectedTimer);
+        disconnectedTimer = null;
+      }
+      try {
+        wakeLockSentinel?.release?.().catch?.(() => {});
+        wakeLockSentinel = null;
+      } catch {}
+      try {
+        audioKeepAliveCtx?.close?.().catch?.(() => {});
+        audioKeepAliveCtx = null;
+      } catch {}
+      try {
+        dataChannelRef.current?.close();
+        dataChannelRef.current = null;
+      } catch {}
       try {
         unsubs.forEach((u) => u());
       } catch {}
@@ -75,14 +146,44 @@ export default function WebRtcFallbackRoom({
       } catch {}
     };
 
+    const handlePeerDisconnect = (endedBy?: string) => {
+      if (ending || cancelled) return;
+      ending = true;
+      setStatusText(
+        endedBy === 'customer'
+          ? 'Customer ended the call'
+          : endedBy === 'astrologer'
+          ? 'Astrologer ended the call'
+          : 'Call ended'
+      );
+      setPeerConnected(false);
+      cleanupMedia();
+      if (onPeerEndedRef.current) {
+        onPeerEndedRef.current(endedBy);
+      } else {
+        onEndCall();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && !cancelled && !ending) {
+        acquireWakeLock();
+        if (audioKeepAliveCtx && audioKeepAliveCtx.state === 'suspended') {
+          audioKeepAliveCtx.resume().catch(() => {});
+        }
+      }
+    };
+
     if (typeof window !== 'undefined') {
       (window as any).__apStopCallAudio = cleanupMedia;
       window.addEventListener('pagehide', cleanupMedia);
       window.addEventListener('beforeunload', cleanupMedia);
+      document.addEventListener('visibilitychange', onVisibilityChange);
     }
 
     const startRtc = async () => {
       try {
+        acquireWakeLock();
         let stream: MediaStream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
@@ -102,6 +203,7 @@ export default function WebRtcFallbackRoom({
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        startAudioContextKeepAlive();
         localStreamRef.current = stream;
         if (localVideoRef.current && !isAudioCall) {
           localVideoRef.current.srcObject = stream;
@@ -116,12 +218,13 @@ export default function WebRtcFallbackRoom({
 
         const remoteStream = new MediaStream();
         pc.ontrack = (event) => {
-          event.streams.forEach((s) => {
-            s.getTracks().forEach((t) => remoteStream.addTrack(t));
-          });
-          if (event.track) {
-            remoteStream.addTrack(event.track);
-          }
+          const addUnique = (t: MediaStreamTrack) => {
+            if (!remoteStream.getTracks().some((rt) => rt.id === t.id)) {
+              remoteStream.addTrack(t);
+            }
+          };
+          event.streams.forEach((s) => s.getTracks().forEach(addUnique));
+          if (event.track) addUnique(event.track);
           if (remoteVideoRef.current) {
             remoteVideoRef.current.srcObject = remoteStream;
             remoteVideoRef.current.play?.().catch(() => {});
@@ -134,19 +237,130 @@ export default function WebRtcFallbackRoom({
           setStatusText('Connected');
         };
 
-        pc.oniceconnectionstatechange = () => {
-          const st = pc.iceConnectionState;
-          if (st === 'connected' || st === 'completed') {
-            setPeerConnected(true);
-            setStatusText('Connected');
-          } else if (st === 'failed' || st === 'disconnected') {
-            setStatusText('Reconnecting audio/video...');
-          }
-        };
-
         const roomRef = doc(db, 'webrtc_rooms', roomID);
         const offerCandidatesCol = collection(roomRef, 'offerCandidates');
         const answerCandidatesCol = collection(roomRef, 'answerCandidates');
+
+        const performCustomerIceRestart = async () => {
+          if (cancelled || ending || role !== 'customer' || isRestartingIce || iceRestartCount >= 6) {
+            return;
+          }
+          isRestartingIce = true;
+          iceRestartCount += 1;
+          try {
+            offerEpoch = Math.max(Date.now(), offerEpoch + 1);
+            pendingRemoteIce.length = 0;
+            const offer = await pc.createOffer({
+              offerToReceiveAudio: true,
+              offerToReceiveVideo: !isAudioCall,
+              iceRestart: true,
+            });
+            await pc.setLocalDescription(offer);
+            await setDoc(
+              roomRef,
+              {
+                roomID,
+                epoch: offerEpoch,
+                status: 'active',
+                offer: { type: offer.type, sdp: offer.sdp, epoch: offerEpoch },
+                answer: null,
+                customerName: userName,
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+          } catch {
+            isRestartingIce = false;
+          }
+        };
+
+        const requestIceRestart = () => {
+          if (cancelled || ending) return;
+          if (role === 'customer') {
+            performCustomerIceRestart();
+            return;
+          }
+          try {
+            if (dataChannelRef.current?.readyState === 'open') {
+              dataChannelRef.current.send(JSON.stringify({ t: 'NEED_ICE_RESTART', ts: Date.now() }));
+            }
+          } catch {}
+          setDoc(roomRef, { restartRequestedAt: Date.now() }, { merge: true }).catch(() => {});
+        };
+
+        const attachDataChannel = (ch: RTCDataChannel) => {
+          dataChannelRef.current = ch;
+          ch.onopen = () => {
+            if (keepAliveTimer) clearInterval(keepAliveTimer);
+            keepAliveTimer = setInterval(() => {
+              if (cancelled || ending) return;
+              try {
+                if (dataChannelRef.current?.readyState === 'open') {
+                  dataChannelRef.current.send(JSON.stringify({ t: 'ping', ts: Date.now() }));
+                }
+              } catch {}
+            }, 4000);
+          };
+          ch.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(String(ev.data || '{}'));
+              if (msg.t === 'CALL_ENDED') {
+                handlePeerDisconnect(msg.endedBy);
+              } else if (msg.t === 'NEED_ICE_RESTART' && role === 'customer') {
+                performCustomerIceRestart();
+              }
+            } catch {}
+          };
+        };
+
+        if (role === 'customer') {
+          attachDataChannel(pc.createDataChannel('keepalive', { ordered: true }));
+        } else {
+          pc.ondatachannel = (ev) => {
+            if (ev.channel) attachDataChannel(ev.channel);
+          };
+        }
+
+        const handleState = (st: string) => {
+          if (cancelled || ending) return;
+          if (st === 'connected' || st === 'completed') {
+            if (disconnectedTimer) {
+              clearTimeout(disconnectedTimer);
+              disconnectedTimer = null;
+            }
+            isRestartingIce = false;
+            iceRestartCount = 0;
+            setPeerConnected(true);
+            setStatusText('Connected');
+          } else if (st === 'disconnected') {
+            if (!disconnectedTimer) {
+              disconnectedTimer = setTimeout(() => {
+                disconnectedTimer = null;
+                if (cancelled || ending) return;
+                if (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
+                  setPeerConnected(false);
+                  setStatusText('Reconnecting audio/video...');
+                  requestIceRestart();
+                }
+              }, 3500);
+            }
+          } else if (st === 'failed') {
+            if (disconnectedTimer) {
+              clearTimeout(disconnectedTimer);
+              disconnectedTimer = null;
+            }
+            setPeerConnected(false);
+            setStatusText('Reconnecting audio/video...');
+            requestIceRestart();
+          }
+        };
+
+        pc.oniceconnectionstatechange = () => handleState(pc.iceConnectionState);
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected' || pc.connectionState === 'failed') {
+            handleState(pc.connectionState);
+          }
+        };
 
         pc.onicecandidate = async (event) => {
           if (!event.candidate || cancelled) return;
@@ -182,6 +396,7 @@ export default function WebRtcFallbackRoom({
           await setDoc(roomRef, {
             roomID,
             epoch: offerEpoch,
+            status: 'active',
             offer: { type: offer.type, sdp: offer.sdp, epoch: offerEpoch },
             answer: null,
             customerName: userName,
@@ -190,16 +405,28 @@ export default function WebRtcFallbackRoom({
 
           const unsubRoom = onSnapshot(roomRef, async (snap) => {
             const data = snap.data();
-            if (!data?.answer || cancelled) return;
-            if (data.answer.epoch && data.answer.epoch !== offerEpoch) return;
-            if (!pc.currentRemoteDescription) {
-              try {
-                await pc.setRemoteDescription(
-                  new RTCSessionDescription({ type: data.answer.type, sdp: data.answer.sdp })
-                );
-                await flushRemoteCandidates();
-              } catch {}
+            if (!data || cancelled || ending) return;
+            if (data.status === 'ended' && data.endedBy !== role) {
+              handlePeerDisconnect(data.endedBy);
+              return;
             }
+            const reqRestartAt = Number(data.restartRequestedAt || 0);
+            if (reqRestartAt && reqRestartAt > lastRestartReqAt) {
+              lastRestartReqAt = reqRestartAt;
+              performCustomerIceRestart();
+              return;
+            }
+            if (!data.answer) return;
+            const ansEpoch = Number(data.answer.epoch || offerEpoch);
+            if (ansEpoch !== offerEpoch || appliedAnswerEpoch === ansEpoch) return;
+            appliedAnswerEpoch = ansEpoch;
+            isRestartingIce = false;
+            try {
+              await pc.setRemoteDescription(
+                new RTCSessionDescription({ type: data.answer.type, sdp: data.answer.sdp })
+              );
+              await flushRemoteCandidates();
+            } catch {}
           });
           unsubs.push(unsubRoom);
 
@@ -225,11 +452,17 @@ export default function WebRtcFallbackRoom({
           let answeredEpoch = 0;
 
           const handleOffer = async (data: any) => {
-            if (!data?.offer || cancelled) return;
+            if (!data || cancelled || ending) return;
+            if (data.status === 'ended' && data.endedBy !== role) {
+              handlePeerDisconnect(data.endedBy);
+              return;
+            }
+            if (!data.offer) return;
             const ep = Number(data.offer.epoch || data.epoch || 0);
-            if (answeredEpoch && ep === answeredEpoch) return;
+            if (answeredEpoch && ep <= answeredEpoch) return;
             answeredEpoch = ep;
             offerEpoch = ep;
+            pendingRemoteIce.length = 0;
             try {
               await pc.setRemoteDescription(
                 new RTCSessionDescription({ type: data.offer.type, sdp: data.offer.sdp })
@@ -298,6 +531,7 @@ export default function WebRtcFallbackRoom({
       if (typeof window !== 'undefined') {
         window.removeEventListener('pagehide', cleanupMedia);
         window.removeEventListener('beforeunload', cleanupMedia);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       }
       cleanupMedia();
     };
@@ -416,7 +650,23 @@ export default function WebRtcFallbackRoom({
 
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
+            try {
+              if (dataChannelRef.current?.readyState === 'open') {
+                dataChannelRef.current.send(JSON.stringify({ t: 'CALL_ENDED', endedBy: role }));
+              }
+            } catch {}
+            try {
+              await setDoc(
+                doc(db, 'webrtc_rooms', roomID),
+                {
+                  status: 'ended',
+                  endedBy: role,
+                  endedAt: new Date().toISOString(),
+                },
+                { merge: true }
+              );
+            } catch {}
             try {
               (window as any).__apStopCallAudio?.();
             } catch {}

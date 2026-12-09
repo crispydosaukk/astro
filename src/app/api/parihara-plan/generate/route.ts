@@ -70,6 +70,7 @@ export async function POST(req: NextRequest) {
       await userRef.collection('wallet_transactions').add({
         userId,
         amount: pariharaPrice,
+        currency: 'INR',
         type: 'debit',
         description: `Complete Parihara Plan Blueprint (₹${pariharaPrice})`,
         serviceType: 'parihara-plan',

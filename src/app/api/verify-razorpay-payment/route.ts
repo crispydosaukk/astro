@@ -61,6 +61,7 @@ export async function POST(req: Request) {
       await addDoc(collection(db, 'users', userId, 'wallet_transactions'), {
         userId,
         amount: rechargeAmount,
+        currency: 'INR',
         type: 'credit',
         description: `Wallet Recharge (Razorpay #${razorpay_payment_id})`,
         date: new Date().toISOString(),

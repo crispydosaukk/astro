@@ -4,6 +4,7 @@ import AdminMetrics from './AdminMetrics';
 import AdminCharts from './AdminCharts';
 import AdminUsersTable from './AdminUsersTable';
 import AdminAstrologersTable from './AdminAstrologersTable';
+import AdminAstrologerEarningsTracker from './AdminAstrologerEarningsTracker';
 import AdminAstrologerApplicationsTable from './AdminAstrologerApplicationsTable';
 import AdminAppointmentsTable from './AdminAppointmentsTable';
 import AdminPaymentsTable from './AdminPaymentsTable';
@@ -250,6 +251,7 @@ export default function AdminContent({ activeTab = 'tab-overview' }: { activeTab
         {activeTab === 'tab-ai-astrologers' && <AdminAIAstrologersTable />}
         {activeTab === 'tab-users' && <AdminUsersTable />}
         {activeTab === 'tab-astrologers' && <AdminAstrologersTable />}
+        {activeTab === 'tab-astrologer-earnings' && <AdminAstrologerEarningsTracker />}
         {activeTab === 'tab-applications' && <AdminAstrologerApplicationsTable />}
         {activeTab === 'tab-appointments' && <AdminAppointmentsTable />}
         {activeTab === 'tab-payments' && <AdminPaymentsTable />}

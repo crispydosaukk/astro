@@ -32,9 +32,14 @@ export async function POST(req: Request) {
     const pricing = await getPricingSettings();
     const currency = body.currency === 'USD' ? 'USD' : 'INR';
     const isUSD = currency === 'USD';
+    const exchangeRate = 0.012;
+    const displayPricePerMin = isUSD
+      ? Number(pricing.aiVoicePricePerMinuteUSD ?? 0.3)
+      : Number(pricing.aiVoicePricePerMinute ?? 25);
+    // Wallet balance is stored in INR base units across Web and Mobile
     const pricePerMin = isUSD
-      ? (pricing.aiVoicePricePerMinuteUSD || 0.15)
-      : (pricing.aiVoicePricePerMinute || 7);
+      ? (displayPricePerMin === 0 ? 0 : Math.max(1, Math.round(displayPricePerMin / exchangeRate)))
+      : displayPricePerMin;
     const trialAllowedMinutes = pricing.newUserTrialMinutes ?? 5;
 
     // 1. Fetch Astrologer Data (From Firestore or fallback defaults)
@@ -152,11 +157,11 @@ export async function POST(req: Request) {
       } else {
         if (currentBalance < pricePerMin) {
           throw new Error(
-            `Insufficient wallet balance. Minimum ${isUSD ? '$' : '₹'}${pricePerMin} required to start consultation.`
+            `Insufficient wallet balance. Minimum ${isUSD ? `$${displayPricePerMin.toFixed(2)}` : `₹${pricePerMin}`} required to start consultation.`
           );
         }
 
-        // Deduct Minute 1
+        // Deduct Minute 1 (INR base units)
         remainingBalance = currentBalance - pricePerMin;
         initialCharged = pricePerMin;
         transaction.update(userRef, {
@@ -166,13 +171,15 @@ export async function POST(req: Request) {
         // Create Initial Debit Transaction
         transaction.set(walletTxRef, {
           amount: pricePerMin,
+          currency: 'INR',
+          displayCurrency: currency,
+          displayAmount: displayPricePerMin,
           type: 'debit',
           status: 'completed',
           date: new Date().toISOString(),
           description: `AI Consultation (1 min) with ${astrologer?.name}`,
           sessionId: sessionId,
           astrologerId: astrologer?.id,
-          currency,
         });
       }
 
@@ -192,7 +199,9 @@ export async function POST(req: Request) {
         voiceId: astrologer?.voiceId || (astrologer?.voiceGender === 'female' ? 'nova' : 'onyx'),
         language,
         pricePerMin,
-        currency,
+        displayPricePerMin,
+        currency: 'INR',
+        displayCurrency: currency,
         birthDetails,
         astroContext,
         startTime: new Date().toISOString(),

@@ -130,13 +130,17 @@ export async function POST(req: Request) {
     const settings = await getSettings();
     const currency = body.currency === 'USD' ? 'USD' : 'INR';
     const isUSD = currency === 'USD';
-    const pricePerPrompt = isUSD
-      ? Number(settings.aiChatPricePerMinuteUSD ?? settings.aiChatPricePerPromptUSD) >= 0
-        ? Number(settings.aiChatPricePerMinuteUSD ?? settings.aiChatPricePerPromptUSD)
-        : 0.1
-      : Number(settings.aiChatPricePerMinute ?? settings.aiChatPricePerPrompt) >= 0
-      ? Number(settings.aiChatPricePerMinute ?? settings.aiChatPricePerPrompt)
-      : 5;
+    const exchangeRate = Number((settings as any).exchangeRateINRtoUSD) || 0.012;
+    const rawInrPromptPrice = Number(settings.aiChatPricePerMinute ?? settings.aiChatPricePerPrompt);
+    const inrPromptSetting = rawInrPromptPrice >= 0 ? rawInrPromptPrice : 25;
+    const rawUsdPromptPrice = Number(settings.aiChatPricePerMinuteUSD ?? settings.aiChatPricePerPromptUSD);
+    const displayPricePerPrompt = isUSD
+      ? (rawUsdPromptPrice >= 0 ? rawUsdPromptPrice : 0.3)
+      : inrPromptSetting;
+    // Wallet balance is stored in INR base units across Web and Mobile; convert USD fee cleanly to INR deduction
+    const deductAmountINR = isUSD
+      ? (displayPricePerPrompt === 0 ? 0 : Math.max(1, Math.round(displayPricePerPrompt / exchangeRate)))
+      : inrPromptSetting;
     const trialAllowed = Number(settings.newUserTrialMinutes ?? 5);
 
     // 3. Check & Deduct Wallet Balance
@@ -162,27 +166,36 @@ export async function POST(req: Request) {
     if (isTrialFreePrompt) {
       await userRef.set({ trialChatPromptsUsed: usedTrialPrompts + 1 }, { merge: true });
       deductedAmount = 0;
-    } else if (pricePerPrompt > 0) {
-      if (initialBalance < pricePerPrompt) {
+    } else if (deductAmountINR > 0) {
+      if (initialBalance < deductAmountINR) {
+        const displayAvail = isUSD
+          ? `$${(initialBalance * exchangeRate).toFixed(2)}`
+          : `₹${initialBalance}`;
+        const displayReq = isUSD
+          ? `$${displayPricePerPrompt.toFixed(2)}`
+          : `₹${deductAmountINR}`;
         return NextResponse.json(
           {
-            error: `Insufficient wallet balance. Each prompt costs ${isUSD ? '$' : '₹'}${pricePerPrompt}, but your available balance is ${isUSD ? '$' : '₹'}${initialBalance}. Please recharge your wallet to continue.`,
+            error: `Insufficient wallet balance. Each prompt costs ${displayReq}, but your available balance is ${displayAvail}. Please recharge your wallet to continue.`,
             isInsufficient: true,
-            requiredAmount: pricePerPrompt,
+            requiredAmount: isUSD ? displayPricePerPrompt : deductAmountINR,
+            requiredAmountINR: deductAmountINR,
             availableBalance: initialBalance,
           },
           { status: 402 }
         );
       }
 
-      const newBalance = Math.max(0, initialBalance - pricePerPrompt);
+      const newBalance = Math.max(0, initialBalance - deductAmountINR);
       await userRef.set({ walletBalance: newBalance }, { merge: true });
-      deductedAmount = pricePerPrompt;
+      deductedAmount = deductAmountINR;
 
       await userRef.collection('wallet_transactions').add({
         userId,
-        amount: pricePerPrompt,
-        currency,
+        amount: deductAmountINR,
+        currency: 'INR',
+        displayCurrency: currency,
+        displayAmount: displayPricePerPrompt,
         type: 'debit',
         description: `AI Astrologer Chat Prompt (${language})`,
         serviceType: 'ai-chat',

@@ -23,7 +23,8 @@ import { Home,
   CreditCard,
   ClipboardList,
   Bot,
-  Smartphone } from 'lucide-react';
+  Smartphone,
+  IndianRupee } from 'lucide-react';
 import AppLogo from '@/components/ui/AppLogo';
 import { useUserData } from '@/lib/useUserData';
 import { auth } from '@/lib/firebase/config';
@@ -105,6 +106,7 @@ const sidebarGroups: SidebarGroup[] = [
       { icon: FileText, label: 'Page Content', href: '/admin-panel/page-content', badge: null },
       { icon: Users, label: 'Users', href: '/admin-panel/users', badge: null },
       { icon: Star, label: 'Astrologers', href: '/admin-panel/astrologers', badge: null },
+      { icon: IndianRupee, label: 'Astrologer Earnings', href: '/admin-panel/astrologer-earnings', badge: 'Live' },
       {
         icon: ClipboardList,
         label: 'Applications',

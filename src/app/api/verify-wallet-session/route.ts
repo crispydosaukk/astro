@@ -65,6 +65,7 @@ export async function POST(req: Request) {
     // Record the transaction
     batch.set(transactionRef, {
       amount: parsedAmount,
+      currency: 'INR',
       type: 'credit',
       status: 'completed',
       date: new Date().toISOString(),

@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { MessageSquare, Phone, Check, X, Clock, Video, VideoIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase/config';
-import { collection, query, where, onSnapshot, doc, updateDoc, orderBy } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, updateDoc, setDoc, orderBy } from 'firebase/firestore';
 import { useUserData } from '@/lib/useUserData';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { formatDistanceToNow } from 'date-fns';
@@ -272,7 +272,22 @@ export default function ConsultationsPage() {
                         onClick={async () => {
                           try {
                             const docRef = doc(db, 'consultations', session.id);
-                            await updateDoc(docRef, { status: 'completed' });
+                            await updateDoc(docRef, {
+                              status: 'completed',
+                              endedBy: 'astrologer',
+                              completedAt: new Date().toISOString(),
+                            });
+                            if (session.roomID) {
+                              await setDoc(
+                                doc(db, 'webrtc_rooms', String(session.roomID)),
+                                {
+                                  status: 'ended',
+                                  endedBy: 'astrologer',
+                                  endedAt: new Date().toISOString(),
+                                },
+                                { merge: true }
+                              ).catch(() => {});
+                            }
                             toast.success('Consultation ended successfully.');
                           } catch (e) {
                             toast.error('Failed to end consultation.');
