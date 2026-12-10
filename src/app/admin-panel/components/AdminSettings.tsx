@@ -1066,6 +1066,73 @@ export default function AdminSettings() {
             </div>
           </div>
 
+          {/* MSG91 Status SMS Notifications (Approve, Reject, Suspend, Restore) */}
+          <div className="bg-card border border-border rounded-2xl p-6 lg:p-8 space-y-6">
+            <div className="flex items-center gap-3 pb-4 border-b border-border">
+              <div className="p-2 bg-emerald-500/10 rounded-lg">
+                <MessageSquare size={20} className="text-emerald-500" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-foreground">
+                  MSG91 Status SMS Configuration (Approve / Reject / Suspend / Restore)
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Paste your approved all-in-one MSG91 Status Template ID below to dispatch SMS notifications alongside emails across Approve, Reject, Suspend &amp; Restore.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-foreground">MSG91 Sender ID</label>
+                <input
+                  type="text"
+                  value={settings.msg91SenderId || 'ASTRO'}
+                  onChange={(e) => setSettings({ ...settings, msg91SenderId: e.target.value })}
+                  placeholder="ASTRO"
+                  className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all font-mono text-sm"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Registered 5/6-character DLT Header / Sender ID (e.g. <span className="font-mono">ASTRO</span>).
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-sm font-medium text-foreground">
+                  All-in-One Status Template ID
+                </label>
+                <input
+                  type="text"
+                  value={settings.msg91StatusTemplateId || ''}
+                  onChange={(e) => setSettings({ ...settings, msg91StatusTemplateId: e.target.value.trim() })}
+                  placeholder="Paste MSG91 Template ID (e.g. 6a72130b9c56d8f88f079d52)"
+                  className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all font-mono text-sm"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Used for Approve, Reject, Suspend &amp; Restore SMS notifications.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-muted/40 border border-border space-y-2 text-xs">
+              <div className="font-bold text-foreground">
+                Single All-in-One DLT / MSG91 Template Format (<span className="font-mono">AstroParihar_Status_Alert</span>)
+              </div>
+              <div className="text-muted-foreground">
+                <strong className="text-foreground">MSG91 Content:</strong>{' '}
+                <code className="text-emerald-500">
+                  Namaste ##name## Ji, your AstroParihar Astrologer account status is ##status##. ##action##. Support: admin@astroparihar.com - AstroParihar
+                </code>
+              </div>
+              <div className="text-muted-foreground">
+                <strong className="text-foreground">DLT Portal Content:</strong>{' '}
+                <code className="text-amber-500">
+                  {'Namaste {#var#} Ji, your AstroParihar Astrologer account status is {#var#}. {#var#}. Support: admin@astroparihar.com - AstroParihar'}
+                </code>
+              </div>
+            </div>
+          </div>
+
           <div className="flex justify-end pt-4 pb-6">
             <button
               type="submit"

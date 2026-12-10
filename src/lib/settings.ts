@@ -19,6 +19,8 @@ export interface GlobalSettings {
   zegoAppId?: string;
   zegoServerSecret?: string;
   openaiApiKey?: string;
+  msg91SenderId?: string;
+  msg91StatusTemplateId?: string;
 
   // Fully Dynamic Pricing Configuration
   newUserTrialMinutes?: number; // Default 5 minutes FREE
@@ -81,6 +83,8 @@ const defaultSettings: GlobalSettings = {
   zegoAppId: '1951519898',
   zegoServerSecret: 'd68c140051b7d8f2404c2b2b9b586886',
   openaiApiKey: '',
+  msg91SenderId: 'ASTRO',
+  msg91StatusTemplateId: '6b1a772d3cc291024a0f8932',
 
   // Pricing defaults
   newUserTrialMinutes: 5,

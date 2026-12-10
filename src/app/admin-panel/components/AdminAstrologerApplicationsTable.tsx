@@ -173,6 +173,7 @@ export default function AdminAstrologerApplicationsTable() {
   const [selectedApp, setSelectedApp] = useState<AstrologerApp | null>(null);
   const [viewingDoc, setViewingDoc] = useState<{ title: string; docUrl: string } | null>(null);
   const [notifyEmail, setNotifyEmail] = useState(true);
+  const [notifySms, setNotifySms] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [suspendConfirm, setSuspendConfirm] = useState<{ app: AstrologerApp; suspend: boolean } | null>(null);
   const [suspendBusy, setSuspendBusy] = useState(false);
@@ -321,8 +322,8 @@ export default function AdminAstrologerApplicationsTable() {
     opts?: { notifyOnly?: boolean }
   ) => {
     const notifyOnly = Boolean(opts?.notifyOnly);
-    if (notifyOnly && !notifyEmail) {
-      toast.error('Please check Send Email first.');
+    if (notifyOnly && !notifyEmail && !notifySms) {
+      toast.error('Please select at least Email or SMS notification first.');
       return;
     }
 
@@ -339,7 +340,7 @@ export default function AdminAstrologerApplicationsTable() {
           id,
           status: newStatus,
           sendEmail: notifyEmail,
-          sendSms: false,
+          sendSms: notifySms,
           notifyOnly,
           name: targetApp?.name,
           email: targetApp?.email,
@@ -411,6 +412,8 @@ export default function AdminAstrologerApplicationsTable() {
         body: JSON.stringify({
           action: suspend ? 'suspend' : 'unsuspend',
           astrologerId: app.id,
+          sendEmail: notifyEmail,
+          sendSms: notifySms,
           ...(suspend ? { reason: 'Suspended by admin via Onboarding Requests' } : {}),
         }),
       });
@@ -449,13 +452,14 @@ export default function AdminAstrologerApplicationsTable() {
         });
       }
       setSuspendConfirm(null);
-      const emailInfo = data?.emailNotification?.sent
-        ? ` Notification email sent to ${data.emailNotification.recipient}.`
-        : '';
+      const sentChannels: string[] = [];
+      if (data?.emailNotification?.sent) sentChannels.push(`Email (${data.emailNotification.recipient})`);
+      if (data?.smsNotification?.sent) sentChannels.push(`SMS (${data.smsNotification.recipient})`);
+      const notifyNote = sentChannels.length > 0 ? ` Sent: ${sentChannels.join(' & ')}.` : '';
       toast.success(
         suspend
-          ? `${resolvedName} has been suspended and taken offline.${emailInfo}`
-          : `${resolvedName}'s access has been restored.${emailInfo}`
+          ? `${resolvedName} has been suspended and taken offline.${notifyNote}`
+          : `${resolvedName}'s access has been restored.${notifyNote}`
       );
     } catch (error: any) {
       console.error('Error toggling astrologer suspension:', error);
@@ -580,6 +584,16 @@ export default function AdminAstrologerApplicationsTable() {
             />
             <Mail size={12} className="text-primary" />
             <span>Email</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-foreground">
+            <input
+              type="checkbox"
+              checked={notifySms}
+              onChange={(e) => setNotifySms(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-border accent-emerald-600 cursor-pointer"
+            />
+            <Smartphone size={12} className="text-emerald-500" />
+            <span>SMS</span>
           </label>
         </div>
         <select
@@ -1359,6 +1373,21 @@ export default function AdminAstrologerApplicationsTable() {
                             </span>
                           </span>
                         </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer select-none font-medium text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={notifySms}
+                            onChange={(e) => setNotifySms(e.target.checked)}
+                            className="w-4 h-4 rounded border-border accent-emerald-600 cursor-pointer"
+                          />
+                          <Smartphone size={14} className="text-emerald-500" />
+                          <span>
+                            Send SMS{' '}
+                            <span className="text-muted-foreground font-normal">
+                              ({selectedApp.phone || 'No mobile'})
+                            </span>
+                          </span>
+                        </label>
                       </div>
                     </div>
 
@@ -1376,7 +1405,7 @@ export default function AdminAstrologerApplicationsTable() {
                                 </span>
                               </div>
                               <div className="flex items-center gap-2">
-                                {notifyEmail && (
+                                {(notifyEmail || notifySms) && (
                                   <button
                                     type="button"
                                     disabled={isBusy}
@@ -1445,7 +1474,7 @@ export default function AdminAstrologerApplicationsTable() {
                                 </span>
                               </div>
                               <div className="flex items-center gap-2">
-                                {notifyEmail && (
+                                {(notifyEmail || notifySms) && (
                                   <button
                                     type="button"
                                     disabled={isBusy}

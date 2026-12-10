@@ -1,6 +1,7 @@
 export interface Msg91SmsPayload {
   phone: string;
   templateId?: string;
+  senderId?: string;
   message?: string;
   candidateName?: string;
   candidateId?: string;
@@ -18,20 +19,75 @@ export interface Msg91SmsResponse {
   rawResponse?: any;
 }
 
+export type AdminAccountStatusSmsAction = 'approved' | 'rejected' | 'suspended' | 'restored';
+
+export const ALL_IN_ONE_MSG91_TEMPLATE_NAME = 'AstroParihar_Status_Alert';
+export const ALL_IN_ONE_MSG91_TEMPLATE_CONTENT =
+  'Namaste ##name## Ji, your AstroParihar Astrologer account status is ##status##. ##action##. Support: admin@astroparihar.com - AstroParihar';
+export const ALL_IN_ONE_DLT_TEMPLATE_CONTENT =
+  'Namaste {#var#} Ji, your AstroParihar Astrologer account status is {#var#}. {#var#}. Support: admin@astroparihar.com - AstroParihar';
+
+function clampDltVar(val: string, maxLen = 30): string {
+  const clean = String(val || '').replace(/[\r\n]+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return clean.slice(0, maxLen).trim();
+}
+
+/**
+ * Builds DLT-safe variables (<= 30 chars per variable) and fallback plain SMS text
+ * for the single all-in-one AstroParihar_Status_Alert MSG91 template covering
+ * Approve, Reject, Suspend, and Restore actions.
+ */
+export function buildAllInOneStatusSms(params: {
+  actionType: AdminAccountStatusSmsAction;
+  name: string;
+}): {
+  variables: { name: string; status: string; action: string };
+  message: string;
+} {
+  const rawName = String(params.name || 'Astrologer').trim();
+  const safeName = clampDltVar(rawName.split(/\s+/)[0] || rawName, 24) || 'Astrologer';
+
+  let statusVar = 'UPDATED';
+  let actionVar = 'Contact admin@astroparihar.com';
+
+  if (params.actionType === 'approved') {
+    statusVar = 'APPROVED (Probation)';
+    actionVar = 'Login via App/Web & go Online';
+  } else if (params.actionType === 'rejected') {
+    statusVar = 'NOT APPROVED';
+    actionVar = 'Re-apply on Portal or email us';
+  } else if (params.actionType === 'suspended') {
+    statusVar = 'SUSPENDED';
+    actionVar = 'Dashboard disabled by Admin';
+  } else if (params.actionType === 'restored') {
+    statusVar = 'RESTORED (Active)';
+    actionVar = 'Login via App/Web to go Online';
+  }
+
+  const variables = {
+    name: safeName,
+    status: clampDltVar(statusVar, 30),
+    action: clampDltVar(actionVar, 30),
+  };
+
+  const message = `Namaste ${variables.name} Ji, your AstroParihar Astrologer account status is ${variables.status}. ${variables.action}. Support: admin@astroparihar.com - AstroParihar`;
+
+  return { variables, message };
+}
+
 /**
  * Normalizes an Indian or international mobile number to standard MSG91 format (e.g. 919876543210)
  */
 export function normalizePhoneNumber(rawPhone: string): string {
-  // Strip all non-digit characters
-  let digits = rawPhone.replace(/\D/g, '');
-  
-  // If standard 10 digit Indian number without country code, prefix with 91
+  let digits = String(rawPhone || '').replace(/\D/g, '');
+
   if (digits.length === 10) {
     digits = `91${digits}`;
   } else if (digits.length === 11 && digits.startsWith('0')) {
     digits = `91${digits.substring(1)}`;
   }
-  
+
   return digits;
 }
 
@@ -41,15 +97,19 @@ export function normalizePhoneNumber(rawPhone: string): string {
 export async function sendMsg91Sms({
   phone,
   templateId,
+  senderId: overrideSenderId,
   message,
   candidateName = 'Astrologer Candidate',
   candidateId,
   variables = {},
 }: Msg91SmsPayload): Promise<Msg91SmsResponse> {
   const authKey = process.env.MSG91_AUTH_KEY || '556810AQwSjcKL6a72bde6P1';
-  const defaultTemplateId = process.env.MSG91_OUTREACH_TEMPLATE_ID || '6ab4e155fe7c2c662905ac73';
-  const effectiveTemplateId = templateId || defaultTemplateId;
-  const senderId = process.env.MSG91_SENDER_ID || 'astrop';
+  const defaultTemplateId =
+    process.env.MSG91_STATUS_TEMPLATE_ID ||
+    process.env.MSG91_OUTREACH_TEMPLATE_ID ||
+    '6b1a772d3cc291024a0f8932';
+  const effectiveTemplateId = (templateId || defaultTemplateId).trim();
+  const senderId = (overrideSenderId || process.env.MSG91_SENDER_ID || 'ASTRO').trim();
 
   if (!phone) {
     throw new Error('Recipient mobile number is required.');
@@ -64,9 +124,11 @@ export async function sendMsg91Sms({
 
   try {
     const appUrl = `https://astroparihar.com/apply?id=${candidateId || ''}`;
-    const defaultSmsMessage = message || `Namaste ${candidateName} Ji, AstroParihar invites you to join our verified astrologer panel. Apply: ${appUrl} - AstroParihar`;
+    const defaultSmsMessage =
+      message ||
+      `Namaste ${candidateName} Ji, AstroParihar invites you to join our verified astrologer panel. Apply: ${appUrl} - AstroParihar`;
 
-    // 1. Primary: MSG91 Flow API (Recommended for templates with variables ##name## and ##link##)
+    // 1. Primary: MSG91 Flow API (supports templates with ##name##, ##status##, ##action## / ##link##)
     const flowRes = await fetch('https://control.msg91.com/api/v5/flow/', {
       method: 'POST',
       headers: {
@@ -95,7 +157,7 @@ export async function sendMsg91Sms({
       return {
         success: true,
         messageId: flowData.message || `msg91-${Date.now()}`,
-        message: 'SMS invitation dispatched successfully with verification link via MSG91 Flow.',
+        message: 'SMS dispatched successfully via MSG91 Flow.',
         deliveredTo: cleanPhone,
         dispatchedAt,
         rawResponse: flowData,
@@ -127,24 +189,26 @@ export async function sendMsg91Sms({
       // Standard MSG91 string ID response
     }
 
-    const isSuccess = smsRes.ok && (
-      (rawText.length >= 16 && !rawText.toLowerCase().includes('missing') && !rawText.toLowerCase().includes('error') && !rawText.toLowerCase().includes('fail')) ||
-      parsedData.type === 'success'
-    );
+    const isSuccess =
+      smsRes.ok &&
+      ((rawText.length >= 16 &&
+        !rawText.toLowerCase().includes('missing') &&
+        !rawText.toLowerCase().includes('error') &&
+        !rawText.toLowerCase().includes('fail')) ||
+        parsedData.type === 'success');
 
     if (isSuccess) {
       const messageId = parsedData.message || rawText.trim();
       return {
         success: true,
         messageId,
-        message: 'SMS invitation dispatched successfully with verification link via MSG91.',
+        message: 'SMS dispatched successfully via MSG91.',
         deliveredTo: cleanPhone,
         dispatchedAt,
         rawResponse: rawText,
       };
     }
 
-    // Return failure response if both methods fail
     return {
       success: false,
       error: flowData.message || rawText || parsedData.message || 'Failed to dispatch SMS via MSG91.',

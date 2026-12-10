@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { sendSmtpEmail } from '@/lib/emailSender';
-import { sendMsg91Sms, normalizePhoneNumber } from '@/lib/smsSender';
+import { sendMsg91Sms, normalizePhoneNumber, buildAllInOneStatusSms } from '@/lib/smsSender';
 import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
@@ -431,52 +431,69 @@ export async function POST(req: Request) {
         smsResult.skippedReason = 'No valid mobile number on file for this applicant.';
       } else {
         smsResult.recipient = applicantPhone;
-        const smsText = buildSmsText({
-          status,
+        let settingsTemplateId = '';
+        let settingsSenderId = '';
+        try {
+          const settingsSnap = await adminDb.collection('settings').doc('global').get();
+          if (settingsSnap.exists) {
+            const sData = settingsSnap.data() || {};
+            settingsTemplateId = String(sData.msg91StatusTemplateId || '').trim();
+            settingsSenderId = String(sData.msg91SenderId || '').trim();
+          }
+        } catch {}
+
+        const built = buildAllInOneStatusSms({
+          actionType: isApproved ? 'approved' : 'rejected',
           name: applicantName,
-          phone: applicantPhone,
         });
-        const templateId = isApproved
-          ? process.env.MSG91_APPROVAL_TEMPLATE_ID || process.env.MSG91_OUTREACH_TEMPLATE_ID
-          : process.env.MSG91_REJECTION_TEMPLATE_ID || process.env.MSG91_OUTREACH_TEMPLATE_ID;
+        const templateId =
+          settingsTemplateId ||
+          (isApproved
+            ? process.env.MSG91_APPROVAL_TEMPLATE_ID || process.env.MSG91_STATUS_TEMPLATE_ID || '6b1a772d3cc291024a0f8932'
+            : process.env.MSG91_REJECTION_TEMPLATE_ID || process.env.MSG91_STATUS_TEMPLATE_ID || '6b1a772d3cc291024a0f8932');
 
-        const smsRes = await sendMsg91Sms({
-          phone: applicantPhone,
-          templateId,
-          message: smsText,
-          candidateName: applicantName,
-          candidateId: id,
-          variables: {
-            name: applicantName,
-            status: isApproved ? 'Approved' : 'Rejected',
+        try {
+          const smsRes = await sendMsg91Sms({
             phone: applicantPhone,
-            link: 'https://astroparihar.com/astrologer/login',
-          },
-        });
+            templateId,
+            senderId: settingsSenderId || undefined,
+            message: built.message,
+            candidateName: built.variables.name,
+            candidateId: id,
+            variables: {
+              ...built.variables,
+              link: 'https://astroparihar.com/astrologer-login',
+            },
+          });
 
-        smsResult.sent = smsRes.success;
-        smsResult.provider = 'MSG91';
-        if (!smsRes.success) {
-          smsResult.error = smsRes.error || 'SMS delivery failed';
-        } else {
-          try {
-            await adminDb.collection('communications').add({
-              channel: 'SMS',
-              type: isApproved ? 'Approval SMS Sent' : 'Rejection SMS Sent',
-              toPhone: normalized,
-              candidate: applicantName,
-              candidateId: id,
-              message: smsText,
-              preview: smsText.slice(0, 120),
-              status: 'Delivered',
-              direction: 'outbound',
-              metadata: {
-                messageId: smsRes.messageId || '',
-                decision: status,
-              },
-              createdAt: nowIso,
-            });
-          } catch {}
+          smsResult.sent = smsRes.success;
+          smsResult.provider = 'MSG91';
+          if (!smsRes.success) {
+            smsResult.error = smsRes.error || 'SMS delivery failed';
+          } else {
+            try {
+              await adminDb.collection('communications').add({
+                channel: 'SMS',
+                type: isApproved ? 'Approval SMS Sent' : 'Rejection SMS Sent',
+                toPhone: normalized,
+                candidate: applicantName,
+                candidateId: id,
+                message: built.message,
+                preview: built.message.slice(0, 120),
+                status: 'Delivered',
+                direction: 'outbound',
+                metadata: {
+                  messageId: smsRes.messageId || '',
+                  decision: status,
+                },
+                createdAt: nowIso,
+              });
+            } catch {}
+          }
+        } catch (smsErr: any) {
+          smsResult.sent = false;
+          smsResult.provider = 'MSG91';
+          smsResult.error = smsErr?.message || 'SMS delivery failed';
         }
       }
     }

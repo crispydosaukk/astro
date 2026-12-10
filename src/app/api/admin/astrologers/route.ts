@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { sendSmtpEmail } from '@/lib/emailSender';
+import { sendMsg91Sms, normalizePhoneNumber, buildAllInOneStatusSms } from '@/lib/smsSender';
 import { recordServerAudit } from '@/lib/serverAuditLogger';
 import { classifyApplicationOrigin, formatOriginLabel } from '@/lib/applicationChannel';
 
@@ -145,6 +146,105 @@ async function sendSuspensionOrRestoreEmail(params: {
     console.warn('[admin/astrologers] email notification warning:', err);
   }
   return { sent: false };
+}
+
+async function sendSuspensionOrRestoreSms(params: {
+  astrologerId: string;
+  name: string;
+  phone: string;
+  actionType: 'suspended' | 'restored';
+}): Promise<{
+  requested: boolean;
+  sent: boolean;
+  recipient?: string;
+  error?: string;
+  skippedReason?: string;
+  messageId?: string;
+}> {
+  const rawPhone = String(params.phone || '').trim();
+  const normalized = normalizePhoneNumber(rawPhone);
+  if (!normalized || normalized.length < 10) {
+    return {
+      requested: true,
+      sent: false,
+      skippedReason: 'No valid mobile number on file.',
+    };
+  }
+
+  let settingsTemplateId = '';
+  let settingsSenderId = '';
+  try {
+    const settingsSnap = await adminDb.collection('settings').doc('global').get();
+    if (settingsSnap.exists) {
+      const sData = settingsSnap.data() || {};
+      settingsTemplateId = String(sData.msg91StatusTemplateId || '').trim();
+      settingsSenderId = String(sData.msg91SenderId || '').trim();
+    }
+  } catch {}
+
+  const displayName = String(params.name || 'Astrologer').trim();
+  const built = buildAllInOneStatusSms({
+    actionType: params.actionType,
+    name: displayName,
+  });
+
+  const envTemplateId =
+    params.actionType === 'suspended'
+      ? process.env.MSG91_SUSPEND_TEMPLATE_ID || process.env.MSG91_STATUS_TEMPLATE_ID || '6b1a772d3cc291024a0f8932'
+      : process.env.MSG91_RESTORE_TEMPLATE_ID || process.env.MSG91_STATUS_TEMPLATE_ID || '6b1a772d3cc291024a0f8932';
+
+  try {
+    const res = await sendMsg91Sms({
+      phone: rawPhone,
+      templateId: settingsTemplateId || envTemplateId,
+      senderId: settingsSenderId || undefined,
+      message: built.message,
+      candidateName: built.variables.name,
+      candidateId: params.astrologerId,
+      variables: {
+        ...built.variables,
+        link: 'https://astroparihar.com/astrologer-login',
+      },
+    });
+    if (res.success) {
+      await adminDb
+        .collection('communications')
+        .add({
+          channel: 'SMS',
+          type: params.actionType === 'suspended' ? 'Account Suspension SMS' : 'Account Restored SMS',
+          toPhone: normalized,
+          candidate: displayName,
+          candidateId: params.astrologerId,
+          message: built.message,
+          preview: built.message.slice(0, 120),
+          status: 'Delivered',
+          direction: 'outbound',
+          provider: 'MSG91',
+          messageId: res.messageId || '',
+          createdAt: new Date().toISOString(),
+        })
+        .catch(() => {});
+      return {
+        requested: true,
+        sent: true,
+        recipient: rawPhone,
+        messageId: res.messageId,
+      };
+    }
+    return {
+      requested: true,
+      sent: false,
+      recipient: rawPhone,
+      error: res.error || 'SMS delivery failed',
+    };
+  } catch (err: any) {
+    return {
+      requested: true,
+      sent: false,
+      recipient: rawPhone,
+      error: err?.message || 'SMS delivery error',
+    };
+  }
 }
 
 const MANAGED_ASTROLOGER_STATUSES = [
@@ -693,13 +793,30 @@ export async function POST(req: NextRequest) {
         updatedAt: nowIso,
       });
 
-      const emailNotification = await sendSuspensionOrRestoreEmail({
-        astrologerId,
-        name: existing.name || candForSuspend?.name || 'Astrologer',
-        email: existing.email || candForSuspend?.email || '',
-        actionType: 'suspended',
-        reason,
-      });
+      const sendEmailFlag = body.sendEmail !== false;
+      const sendSmsFlag = body.sendSms !== false;
+      const resolvedName = existing.name || candForSuspend?.name || 'Astrologer';
+      const resolvedEmail = existing.email || candForSuspend?.email || '';
+      const resolvedPhone = existing.phone || existing.whatsapp || existing.mobile || candForSuspend?.phone || candForSuspend?.whatsapp || '';
+
+      const emailNotification = sendEmailFlag
+        ? await sendSuspensionOrRestoreEmail({
+            astrologerId,
+            name: resolvedName,
+            email: resolvedEmail,
+            actionType: 'suspended',
+            reason,
+          })
+        : { sent: false, skippedReason: 'Skipped by admin' };
+
+      const smsNotification = sendSmsFlag
+        ? await sendSuspensionOrRestoreSms({
+            astrologerId,
+            name: resolvedName,
+            phone: resolvedPhone,
+            actionType: 'suspended',
+          })
+        : { requested: false, sent: false };
 
       await recordServerAudit({
         req,
@@ -707,18 +824,19 @@ export async function POST(req: NextRequest) {
         module: 'Human Astrologers',
         category: 'status',
         action: 'ASTROLOGER_SUSPENDED',
-        entity: `Astrologer: ${existing.name || candForSuspend?.name || astrologerId}`,
+        entity: `Astrologer: ${resolvedName || astrologerId}`,
         entityId: astrologerId,
         previousValue: String(currentStatus || 'approved'),
         newValue: 'suspended',
         severity: 'warning',
-        details: `Suspended account (${reason}). Email notification sent: ${emailNotification.sent ? 'Yes' : 'No'}.`,
+        details: `Suspended account (${reason}). Email sent: ${emailNotification.sent ? 'Yes' : 'No'} · SMS sent: ${smsNotification.sent ? 'Yes' : 'No'}.`,
       });
 
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
         emailNotification,
+        smsNotification,
       });
     }
 
@@ -781,12 +899,30 @@ export async function POST(req: NextRequest) {
         updatedAt: nowIso,
       });
 
-      const emailNotification = await sendSuspensionOrRestoreEmail({
-        astrologerId,
-        name: patch.name || existing.name || candData?.name || 'Astrologer',
-        email: patch.email || existing.email || candData?.email || '',
-        actionType: 'restored',
-      });
+      const sendEmailFlag = body.sendEmail !== false;
+      const sendSmsFlag = body.sendSms !== false;
+      const resolvedName = patch.name || existing.name || candData?.name || 'Astrologer';
+      const resolvedEmail = patch.email || existing.email || candData?.email || '';
+      const resolvedPhone =
+        patch.phone || existing.phone || existing.whatsapp || existing.mobile || candData?.phone || candData?.whatsapp || '';
+
+      const emailNotification = sendEmailFlag
+        ? await sendSuspensionOrRestoreEmail({
+            astrologerId,
+            name: resolvedName,
+            email: resolvedEmail,
+            actionType: 'restored',
+          })
+        : { sent: false, skippedReason: 'Skipped by admin' };
+
+      const smsNotification = sendSmsFlag
+        ? await sendSuspensionOrRestoreSms({
+            astrologerId,
+            name: resolvedName,
+            phone: resolvedPhone,
+            actionType: 'restored',
+          })
+        : { requested: false, sent: false };
 
       await recordServerAudit({
         req,
@@ -794,17 +930,18 @@ export async function POST(req: NextRequest) {
         module: 'Human Astrologers',
         category: 'status',
         action: 'ASTROLOGER_RESTORED',
-        entity: `Astrologer: ${patch.name || existing.name || candData?.name || astrologerId}`,
+        entity: `Astrologer: ${resolvedName || astrologerId}`,
         entityId: astrologerId,
         previousValue: 'suspended',
         newValue: String(restoredStatus),
-        details: `Restored suspended astrologer account to "${restoredStatus}". Email notification sent: ${emailNotification.sent ? 'Yes' : 'No'}.`,
+        details: `Restored suspended astrologer account to "${restoredStatus}". Email sent: ${emailNotification.sent ? 'Yes' : 'No'} · SMS sent: ${smsNotification.sent ? 'Yes' : 'No'}.`,
       });
 
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
         emailNotification,
+        smsNotification,
       });
     }
 

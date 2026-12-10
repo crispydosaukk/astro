@@ -8,6 +8,7 @@ import AdminAstrologerEarningsTracker from './AdminAstrologerEarningsTracker';
 import AdminProbationTracker from './AdminProbationTracker';
 import AdminAuditLogsTracker from './AdminAuditLogsTracker';
 import AdminAstrologerApplicationsTable from './AdminAstrologerApplicationsTable';
+import AdminAIAgentApplications from './AdminAIAgentApplications';
 import AdminAppointmentsTable from './AdminAppointmentsTable';
 import AdminPaymentsTable from './AdminPaymentsTable';
 import AdminContentManagement from './AdminContentManagement';
@@ -257,6 +258,7 @@ export default function AdminContent({ activeTab = 'tab-overview' }: { activeTab
         {activeTab === 'tab-probation' && <AdminProbationTracker />}
         {activeTab === 'tab-audit-logs' && <AdminAuditLogsTracker />}
         {activeTab === 'tab-applications' && <AdminAstrologerApplicationsTable />}
+        {activeTab === 'tab-ai-agent-applications' && <AdminAIAgentApplications />}
         {activeTab === 'tab-appointments' && <AdminAppointmentsTable />}
         {activeTab === 'tab-payments' && <AdminPaymentsTable />}
       </div>

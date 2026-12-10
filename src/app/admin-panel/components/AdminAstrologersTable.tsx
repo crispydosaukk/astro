@@ -25,6 +25,8 @@ import {
   UserPlus,
   Edit3,
   Phone,
+  Mail,
+  Smartphone,
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
@@ -141,6 +143,8 @@ export default function AdminAstrologersTable() {
   // Suspend Modal State
   const [suspendTarget, setSuspendTarget] = useState<AstrologerData | null>(null);
   const [suspensionReason, setSuspensionReason] = useState('');
+  const [suspendSendEmail, setSuspendSendEmail] = useState(true);
+  const [suspendSendSms, setSuspendSendSms] = useState(true);
   const [isSuspending, setIsSuspending] = useState(false);
 
   // Delete Confirmation Modal State
@@ -319,6 +323,8 @@ export default function AdminAstrologersTable() {
         body: JSON.stringify({
           action: 'suspend',
           astrologerId: suspendTarget.id,
+          sendEmail: suspendSendEmail,
+          sendSms: suspendSendSms,
           reason:
             suspensionReason.trim() ||
             'Account suspended by Administrator. Contact AstroParihar Admin Support.',
@@ -327,11 +333,12 @@ export default function AdminAstrologersTable() {
       const data = await res.json();
       if (res.ok && data.success && data.astrologer) {
         replaceRow(data.astrologer);
-        const emailNote = data?.emailNotification?.sent
-          ? ` Email sent to ${data.emailNotification.recipient}.`
-          : '';
+        const sentParts: string[] = [];
+        if (data?.emailNotification?.sent) sentParts.push(`Email (${data.emailNotification.recipient})`);
+        if (data?.smsNotification?.sent) sentParts.push(`SMS (${data.smsNotification.recipient})`);
+        const notifyNote = sentParts.length > 0 ? ` Sent: ${sentParts.join(' & ')}.` : '';
         toast.warning(
-          `${suspendTarget.name} SUSPENDED — removed from App/Web and Individual Dashboard locked.${emailNote}`
+          `${suspendTarget.name} SUSPENDED — removed from App/Web and Individual Dashboard locked.${notifyNote}`
         );
         setSuspendTarget(null);
         setSuspensionReason('');
@@ -355,16 +362,19 @@ export default function AdminAstrologersTable() {
         body: JSON.stringify({
           action: 'unsuspend',
           astrologerId: ast.id,
+          sendEmail: true,
+          sendSms: true,
         }),
       });
       const data = await res.json();
       if (res.ok && data.success && data.astrologer) {
         replaceRow(data.astrologer);
-        const emailNote = data?.emailNotification?.sent
-          ? ` Email sent to ${data.emailNotification.recipient}.`
-          : '';
+        const sentParts: string[] = [];
+        if (data?.emailNotification?.sent) sentParts.push(`Email (${data.emailNotification.recipient})`);
+        if (data?.smsNotification?.sent) sentParts.push(`SMS (${data.smsNotification.recipient})`);
+        const notifyNote = sentParts.length > 0 ? ` Sent: ${sentParts.join(' & ')}.` : '';
         toast.success(
-          `${ast.name} UNSUSPENDED — account reactivated & Individual Dashboard restored.${emailNote}`
+          `${ast.name} UNSUSPENDED — account reactivated & Individual Dashboard restored.${notifyNote}`
         );
       } else {
         toast.error(data.error || 'Failed to unsuspend astrologer');
@@ -1197,6 +1207,29 @@ export default function AdminAstrologersTable() {
                       placeholder="e.g. Pending quality audit / Policy violation / Account under review..."
                       className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border text-xs text-foreground outline-none focus:border-red-500"
                     />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-muted/40 border border-border flex flex-wrap items-center gap-4 text-xs">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={suspendSendEmail}
+                        onChange={(e) => setSuspendSendEmail(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded accent-primary cursor-pointer"
+                      />
+                      <Mail size={13} className="text-primary" />
+                      <span>Send Email ({suspendTarget.email || 'No email'})</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={suspendSendSms}
+                        onChange={(e) => setSuspendSendSms(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer"
+                      />
+                      <Smartphone size={13} className="text-emerald-500" />
+                      <span>Send SMS ({suspendTarget.phone || 'No mobile'})</span>
+                    </label>
                   </div>
 
                   <div className="flex items-center gap-3 pt-1">

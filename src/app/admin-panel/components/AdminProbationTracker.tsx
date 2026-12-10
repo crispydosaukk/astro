@@ -130,6 +130,8 @@ export default function AdminProbationTracker() {
   const [fullTimeConfirm, setFullTimeConfirm] = useState<ProbationAstrologer | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<ProbationAstrologer | null>(null);
   const [suspendReason, setSuspendReason] = useState('');
+  const [suspendSendEmail, setSuspendSendEmail] = useState(true);
+  const [suspendSendSms, setSuspendSendSms] = useState(true);
 
   useEffect(() => {
     setMounted(true);
@@ -355,6 +357,8 @@ export default function AdminProbationTracker() {
         body: JSON.stringify({
           action: suspend ? 'suspend' : 'unsuspend',
           astrologerId: ast.id,
+          sendEmail: suspend ? suspendSendEmail : true,
+          sendSms: suspend ? suspendSendSms : true,
           ...(suspend ? { reason: reason || 'Suspended from Admin Probation Tracker' } : {}),
         }),
       });
@@ -363,10 +367,14 @@ export default function AdminProbationTracker() {
       replaceRow(data.astrologer);
       setSuspendTarget(null);
       setSuspendReason('');
+      const sentParts: string[] = [];
+      if (data?.emailNotification?.sent) sentParts.push(`Email (${data.emailNotification.recipient})`);
+      if (data?.smsNotification?.sent) sentParts.push(`SMS (${data.smsNotification.recipient})`);
+      const notifyNote = sentParts.length > 0 ? ` Sent: ${sentParts.join(' & ')}.` : '';
       toast.success(
         suspend
-          ? `${ast.name} suspended & taken offline.`
-          : `${ast.name}'s access & profile restored.`
+          ? `${ast.name} suspended & taken offline.${notifyNote}`
+          : `${ast.name}'s access & profile restored.${notifyNote}`
       );
     } catch (err: any) {
       toast.error(err?.message || 'Action failed');
@@ -1148,6 +1156,28 @@ export default function AdminProbationTracker() {
                 placeholder="Reason for suspension (optional)..."
                 className="w-full px-3 py-2 rounded-xl border border-border bg-background text-xs text-foreground"
               />
+              <div className="p-2.5 rounded-xl bg-muted/40 border border-border flex flex-wrap items-center gap-4 text-xs">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={suspendSendEmail}
+                    onChange={(e) => setSuspendSendEmail(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded accent-primary cursor-pointer"
+                  />
+                  <Mail size={13} className="text-primary" />
+                  <span>Send Email</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={suspendSendSms}
+                    onChange={(e) => setSuspendSendSms(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer"
+                  />
+                  <Smartphone size={13} className="text-emerald-500" />
+                  <span>Send SMS</span>
+                </label>
+              </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"

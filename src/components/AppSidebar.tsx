@@ -115,6 +115,12 @@ const sidebarGroups: SidebarGroup[] = [
         href: '/admin-panel/applications',
         badge: null,
       },
+      {
+        icon: Bot,
+        label: 'AI Agent Applications',
+        href: '/admin-panel/ai-agent-applications',
+        badge: 'AI',
+      },
       { icon: Timer, label: 'Probation Tracker', href: '/admin-panel/probation', badge: 'Days' },
       { icon: Calendar, label: 'Appointments', href: '/admin-panel/appointments', badge: null },
       { icon: CreditCard, label: 'Payments', href: '/admin-panel/payments', badge: null },
