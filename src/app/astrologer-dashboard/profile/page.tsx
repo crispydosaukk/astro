@@ -25,6 +25,7 @@ import {
 import { auth, db } from '@/lib/firebase/config';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { toast } from 'sonner';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<any>(null);
@@ -114,6 +115,21 @@ export default function ProfilePage() {
       };
 
       await updateDoc(docRef, updatedFields);
+
+      logAuditEvent({
+        actorName: profile?.name || auth.currentUser.displayName || 'Astrologer',
+        actorEmail: auth.currentUser.email || '',
+        actorRole: 'Astrologer',
+        source: 'Astrologer Dashboard (Web)',
+        module: 'Profile Settings',
+        category: 'astrologer',
+        action: 'ASTROLOGER_PROFILE_SAVED',
+        entity: `Astrologer: ${profile?.name || auth.currentUser.uid}`,
+        entityId: auth.currentUser.uid,
+        newValue: `${city || 'India'} · ${experience || 0} yrs`,
+        details: `Updated astrologer web profile (experience, skills, languages, city, bio, certifications).`,
+        severity: 'info',
+      });
 
       setProfile((prev: any) => ({
         ...prev,

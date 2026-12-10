@@ -12,6 +12,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function AdminMahadashaGuidesEditor() {
   const [guides, setGuides] = useState<MahadashaGuide[]>([]);
@@ -45,6 +46,17 @@ export default function AdminMahadashaGuidesEditor() {
         description: guide.description,
       });
       toast.success(`Saved settings for ${guide.title}!`);
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Mahadasha PDF Guides',
+        category: 'content',
+        action: 'MAHADASHA_GUIDE_UPDATED',
+        entity: `Guide: ${guide.title}`,
+        entityId: guide.id,
+        newValue: `₹${Number(guide.price)} / $${Number(guide.priceUSD)}`,
+        details: `Updated Mahadasha PDF guide "${guide.title}" (INR ${Number(guide.price)}, USD ${Number(guide.priceUSD)}).`,
+        severity: 'info',
+      });
     } catch (err: any) {
       console.error('Error saving guide:', err);
       toast.error('Failed to save settings.');

@@ -39,7 +39,7 @@ const navItems: NavItem[] = [
     children: [
       { id: 'nav-all-candidates', label: 'All Candidates', icon: <Users size={14} />, href: '/candidate-management' },
       { id: 'nav-outreach-pending', label: 'Outreach Pending', icon: <Send size={14} />, href: '/candidates/outreach-pending' },
-      { id: 'nav-applications', label: 'Applications', icon: <FileText size={14} />, href: '/application-management' },
+      { id: 'nav-applications', label: 'AI Agent Applications', icon: <FileText size={14} />, href: '/application-management' },
       { id: 'nav-duplicates', label: 'Duplicates', icon: <FolderOpen size={14} />, href: '/candidates/duplicates' },
       { id: 'nav-verified', label: 'Verified Astrologers', icon: <BadgeCheck size={14} />, href: '/candidates/verified' },
     ],
@@ -60,7 +60,7 @@ const navItems: NavItem[] = [
     label: 'Enrolment',
     icon: <ClipboardList size={16} />,
     children: [
-      { id: 'nav-app-mgmt', label: 'Applications', icon: <FileText size={14} />, href: '/enrolment/applications' },
+      { id: 'nav-app-mgmt', label: 'AI Agent Applications', icon: <FileText size={14} />, href: '/enrolment/applications' },
       { id: 'nav-human-review', label: 'Human Review', icon: <UserCheck size={14} />, href: '/human-review-module' },
     ],
   },

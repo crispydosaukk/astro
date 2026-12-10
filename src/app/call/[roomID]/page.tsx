@@ -461,11 +461,21 @@ export default function CallPage() {
     }
   };
 
-  // Countdown timer
-  useEffect(() => {
-    if (!isJoined || timeLeft === null) return;
+  // Countdown timer (wall-clock anchored so interval does not reset on every render)
+  const timerEndAtMsRef = useRef<number | null>(null);
+  const hasTimeLeft = timeLeft !== null;
 
-    if (timeLeft <= 0) {
+  useEffect(() => {
+    if (!isJoined || !hasTimeLeft) {
+      timerEndAtMsRef.current = null;
+      return;
+    }
+
+    if (timerEndAtMsRef.current === null && timeLeft !== null) {
+      timerEndAtMsRef.current = Date.now() + timeLeft * 1000;
+    }
+
+    const handleTimeExpired = () => {
       if (activeConsultationId) {
         const docRef = doc(db, 'consultations', activeConsultationId);
         updateDoc(docRef, { status: 'completed' }).catch(console.error);
@@ -480,15 +490,20 @@ export default function CallPage() {
         window.location.href.includes('astrologer') ||
         userData?.role === 'astrologer';
       router.push(isAstrologer ? '/astrologer-dashboard' : '/');
-      return;
-    }
+    };
 
     const timer = setInterval(() => {
-      setTimeLeft((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
-    }, 1000);
+      if (timerEndAtMsRef.current === null) return;
+      const next = Math.max(0, Math.ceil((timerEndAtMsRef.current - Date.now()) / 1000));
+      setTimeLeft((prev) => (prev === next ? prev : next));
+      if (next <= 0) {
+        clearInterval(timer);
+        handleTimeExpired();
+      }
+    }, 500);
 
     return () => clearInterval(timer);
-  }, [timeLeft, isJoined, router, activeConsultationId, userData, isEmbedMode, paramRole]);
+  }, [hasTimeLeft, isJoined, router, activeConsultationId, userData, isEmbedMode, paramRole]);
 
   // Separate 60-second billing interval (for Web calls; mobile handles billing natively when nativeBilling=1)
   useEffect(() => {

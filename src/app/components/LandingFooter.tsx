@@ -81,10 +81,10 @@ export default function LandingFooter() {
               <div className="flex items-center gap-2 px-1 pt-0.5 text-[11.5px]">
                 <Mail size={13} className="text-[#713B32] shrink-0" />
                 <a
-                  href="mailto:astroparihar06@gmail.com"
+                  href="mailto:admin@astroparihar.com"
                   className="hover:text-[#713B32] transition-colors"
                 >
-                  astroparihar06@gmail.com
+                  admin@astroparihar.com
                 </a>
               </div>
             </div>

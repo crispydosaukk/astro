@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase/config';
 import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, query, orderBy, serverTimestamp } from 'firebase/firestore';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
 
@@ -203,6 +204,18 @@ export async function POST(req: NextRequest) {
 
     cachedReviews = [newReview, ...cachedReviews];
 
+    await recordServerAudit({
+      req,
+      source: 'App Dynamic CMS',
+      module: 'Reviews & Ratings',
+      category: 'content',
+      action: 'APP_REVIEW_CREATED',
+      entity: `Review for ${newReview.astrologerName}`,
+      entityId: newReview.id,
+      newValue: `${newReview.rating}★ (${newReview.status})`,
+      details: `Added review by ${newReview.customerName}.`,
+    });
+
     return NextResponse.json(
       { success: true, review: newReview, message: 'Review submitted successfully!' },
       {
@@ -250,6 +263,18 @@ export async function PATCH(req: NextRequest) {
 
     const updated = cachedReviews.find((r) => r.id === id);
 
+    await recordServerAudit({
+      req,
+      source: 'App Dynamic CMS',
+      module: 'Reviews & Ratings',
+      category: 'status',
+      action: 'APP_REVIEW_UPDATED',
+      entity: `Review ${id}`,
+      entityId: String(id),
+      newValue: `${status || updated?.status || ''} · showInApp=${typeof showInApp === 'boolean' ? showInApp : updated?.showInApp}`,
+      details: 'Updated review visibility or moderation status.',
+    });
+
     return NextResponse.json(
       { success: true, review: updated, message: 'Review updated successfully' },
       {
@@ -280,6 +305,19 @@ export async function DELETE(req: NextRequest) {
     }
 
     cachedReviews = cachedReviews.filter((r) => r.id !== id);
+
+    await recordServerAudit({
+      req,
+      source: 'App Dynamic CMS',
+      module: 'Reviews & Ratings',
+      category: 'deletion',
+      action: 'APP_REVIEW_DELETED',
+      entity: `Review ${id}`,
+      entityId: String(id),
+      newValue: 'DELETED',
+      severity: 'warning',
+      details: `Deleted customer review ${id}.`,
+    });
 
     return NextResponse.json(
       { success: true, message: 'Review deleted successfully' },

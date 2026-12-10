@@ -34,6 +34,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import Link from 'next/link';
 import { DEFAULT_APP_SCREENS_CMS, AppScreensCmsConfig } from '@/lib/appScreensCmsConfig';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 function AstrologerDashboardContent() {
   const router = useRouter();
@@ -303,6 +304,20 @@ function AstrologerDashboardContent() {
     try {
       const docRef = doc(db, 'astrologers', activeId);
       await setDoc(docRef, { isOnline: newStatus }, { merge: true });
+      logAuditEvent({
+        actorName: astrologerName || 'Astrologer',
+        actorRole: 'Astrologer',
+        source: 'Astrologer Dashboard (Web)',
+        module: 'Availability Status',
+        category: 'status',
+        action: newStatus ? 'ASTROLOGER_WENT_ONLINE' : 'ASTROLOGER_WENT_OFFLINE',
+        entity: `Astrologer: ${astrologerName || activeId}`,
+        entityId: activeId,
+        previousValue: !newStatus ? 'Online' : 'Offline',
+        newValue: newStatus ? 'Online' : 'Offline',
+        details: `Astrologer ${astrologerName || activeId} switched availability to ${newStatus ? 'Online' : 'Offline'}.`,
+        severity: 'info',
+      });
       toast.success(`You are now ${newStatus ? 'Online' : 'Offline'}`);
     } catch (error) {
       console.error('Error updating status:', error);
@@ -350,6 +365,21 @@ function AstrologerDashboardContent() {
           bio: aboutBio,
         }, { merge: true });
       } catch (e) {}
+
+      logAuditEvent({
+        actorName: astrologerName || 'Astrologer',
+        actorRole: 'Astrologer',
+        source: 'Astrologer Dashboard (Web)',
+        module: 'Website Visibility',
+        category: 'status',
+        action: newStatus ? 'PROFILE_PUBLISHED_TO_WEBSITE' : 'PROFILE_UNPUBLISHED_FROM_WEBSITE',
+        entity: `Astrologer: ${astrologerName || activeId}`,
+        entityId: activeId,
+        previousValue: !newStatus ? 'Published' : 'Hidden',
+        newValue: newStatus ? 'Published' : 'Hidden',
+        details: `Astrologer ${astrologerName || activeId} ${newStatus ? 'published' : 'hid'} profile on website.`,
+        severity: 'info',
+      });
 
       if (newStatus) {
         toast.success('Your profile is now LIVE on the AstroParihar customer website!');
@@ -404,6 +434,19 @@ function AstrologerDashboardContent() {
       } catch (e) {}
 
       toast.success('Profile and About section saved successfully!');
+      logAuditEvent({
+        actorName: astrologerName || 'Astrologer',
+        actorRole: 'Astrologer',
+        source: 'Astrologer Dashboard (Web)',
+        module: 'Astrologer Profile',
+        category: 'astrologer',
+        action: 'ASTROLOGER_PROFILE_UPDATED',
+        entity: `Astrologer: ${astrologerName || activeId}`,
+        entityId: activeId,
+        newValue: `₹${Number(pricePerMin) || 25}/min`,
+        details: `Astrologer ${astrologerName || activeId} updated bio, skills, languages, and profile details on web.`,
+        severity: 'info',
+      });
     } catch (err) {
       console.error('Save profile error:', err);
       toast.error('Failed to save profile details.');

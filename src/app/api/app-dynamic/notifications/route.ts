@@ -11,6 +11,7 @@ import {
   NotificationPriority,
 } from '@/lib/notificationService';
 import { slugifyCategoryId } from '@/lib/notificationTemplatesConfig';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -114,6 +115,19 @@ export async function POST(request: NextRequest) {
       sentBy: body?.sentBy || 'Admin',
     });
 
+    await recordServerAudit({
+      req: request,
+      actorName: body?.sentBy || 'Admin',
+      source: 'App Dynamic CMS',
+      module: 'Push Notifications',
+      category: 'outreach',
+      action: 'NOTIFICATION_DISPATCHED',
+      entity: `Notification: ${title}`,
+      entityId: String((notification as any)?.id || category),
+      newValue: `${audience} (${deliveryMode})`,
+      details: `Dispatched ${deliveryMode} notification "${title}" to ${audience === 'all' ? 'All Users' : `${recipientUids.length} selected users`}.`,
+    });
+
     return NextResponse.json(
       {
         success: true,
@@ -173,6 +187,18 @@ export async function DELETE(request: NextRequest) {
     }
 
     await deleteNotificationById(id);
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'Push Notifications',
+      category: 'deletion',
+      action: 'NOTIFICATION_DELETED',
+      entity: `Notification ${id}`,
+      entityId: String(id),
+      newValue: 'DELETED',
+      severity: 'warning',
+      details: `Deleted notification ${id}.`,
+    });
     return NextResponse.json(
       { success: true, message: 'Notification deleted successfully' },
       { headers: corsHeaders }

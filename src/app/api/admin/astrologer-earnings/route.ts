@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
 
@@ -490,6 +491,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Payout request not found' }, { status: 404 });
     }
 
+    const prevData = snap.data() || {};
     await ref.set(
       {
         status: String(status),
@@ -498,6 +500,20 @@ export async function PATCH(req: NextRequest) {
       },
       { merge: true }
     );
+
+    await recordServerAudit({
+      req,
+      source: 'Admin Panel',
+      module: 'Astrologer Earnings',
+      category: 'payment',
+      action: `PAYOUT_${String(status).toUpperCase()}`,
+      entity: `Payout: ${prevData.astrologerName || prevData.astrologerId || payoutId}`,
+      entityId: String(payoutId),
+      previousValue: String(prevData.status || 'pending'),
+      newValue: String(status),
+      severity: status === 'rejected' ? 'warning' : 'info',
+      details: `Updated ₹${prevData.amount || 0} payout request from "${prevData.status || 'pending'}" to "${status}".`,
+    });
 
     return NextResponse.json({ success: true });
   } catch (error: any) {

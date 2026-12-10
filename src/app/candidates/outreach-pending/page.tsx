@@ -12,6 +12,7 @@ import {
 } from '@/lib/firebase/candidateService';
 import CandidateProfileModal from '@/components/candidates/CandidateProfileModal';
 import Link from 'next/link';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function OutreachPendingPage() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -52,6 +53,19 @@ export default function OutreachPendingPage() {
         outreachStatus: 'Approved',
         lifecycleStatus: 'outreach-approved',
       });
+      const cand = candidates.find(c => c.id === id);
+      logAuditEvent({
+        source: 'AI Agent Dashboard',
+        module: 'Outreach Pending',
+        category: 'outreach',
+        action: 'OUTREACH_APPROVED',
+        entity: `Candidate: ${cand?.name || id}`,
+        entityId: id,
+        previousValue: cand?.lifecycleStatus || 'outreach-pending',
+        newValue: 'outreach-approved',
+        details: `Approved candidate ${cand?.name || id} for immediate outreach.`,
+        severity: 'info',
+      });
       setCandidates(prev => prev.filter(c => c.id !== id));
       setToastMessage('Approved candidate for immediate outreach!');
       setTimeout(() => setToastMessage(null), 3000);
@@ -74,6 +88,17 @@ export default function OutreachPendingPage() {
           lifecycleStatus: 'outreach-approved',
         });
       }
+      logAuditEvent({
+        source: 'AI Agent Dashboard',
+        module: 'Outreach Pending',
+        category: 'outreach',
+        action: 'OUTREACH_BULK_APPROVED',
+        entity: `Bulk Outreach (${targets.length} candidates)`,
+        entityId: targets.join(',').slice(0, 60),
+        newValue: 'outreach-approved',
+        details: `Bulk approved ${targets.length} candidates for immediate outreach.`,
+        severity: 'info',
+      });
       setCandidates(prev => prev.filter(c => !targets.includes(c.id)));
       setToastMessage(`Approved ${targets.length} candidates!`);
       setSelected([]);

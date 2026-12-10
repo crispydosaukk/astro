@@ -9,6 +9,7 @@ import { useUserData } from '@/lib/useUserData';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { formatDistanceToNow } from 'date-fns';
 import { useRouter } from 'next/navigation';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function ConsultationsPage() {
   const router = useRouter();
@@ -82,6 +83,21 @@ export default function ConsultationsPage() {
     try {
       const docRef = doc(db, 'consultations', id);
       await updateDoc(docRef, { status: 'declined' });
+      logAuditEvent({
+        actorName: user?.displayName || 'Astrologer',
+        actorEmail: user?.email || '',
+        actorRole: 'Astrologer',
+        source: 'Astrologer Dashboard (Web)',
+        module: 'Consultations',
+        category: 'status',
+        action: 'CONSULTATION_DECLINED',
+        entity: `Consultation: ${id}`,
+        entityId: id,
+        previousValue: 'pending',
+        newValue: 'declined',
+        details: `Astrologer declined consultation request ${id}.`,
+        severity: 'warning',
+      });
       toast.success('Consultation declined.');
     } catch (error) {
       console.error('Error declining:', error);
@@ -289,6 +305,21 @@ export default function ConsultationsPage() {
                               ).catch(() => {});
                             }
                             toast.success('Consultation ended successfully.');
+                            logAuditEvent({
+                              actorName: user?.displayName || 'Astrologer',
+                              actorEmail: user?.email || '',
+                              actorRole: 'Astrologer',
+                              source: 'Astrologer Dashboard (Web)',
+                              module: 'Consultations',
+                              category: 'status',
+                              action: 'CONSULTATION_ENDED',
+                              entity: `Consultation: ${session.id}`,
+                              entityId: session.id,
+                              previousValue: session.status || 'active',
+                              newValue: 'completed',
+                              details: `Astrologer marked consultation ${session.id} as completed.`,
+                              severity: 'info',
+                            });
                           } catch (e) {
                             toast.error('Failed to end consultation.');
                           }

@@ -96,7 +96,7 @@ export default function RefundPolicyPage() {
               8. Duplicate/Unauthorised Payments
             </h2>
             <p>
-              Contact astroparihar06@gmail.com promptly with the transaction reference. We will
+              Contact admin@astroparihar.com promptly with the transaction reference. We will
               investigate.
             </p>
           </section>
@@ -112,7 +112,7 @@ export default function RefundPolicyPage() {
           <section className="space-y-2">
             <h2 className="text-lg font-bold text-foreground">10. How to Request</h2>
             <p>
-              Email astroparihar06@gmail.com with order/booking ID, purchase date, service, reason
+              Email admin@astroparihar.com with order/booking ID, purchase date, service, reason
               and supporting evidence. For consultation-quality complaints, relevant consultation
               records may be reviewed where lawful and necessary.
             </p>
@@ -148,14 +148,14 @@ export default function RefundPolicyPage() {
             <p className="flex flex-wrap gap-4 pt-1">
               <span>
                 Support:{' '}
-                <a href="mailto:astroparihar06@gmail.com" className="text-[#713B32] underline">
-                  astroparihar06@gmail.com
+                <a href="mailto:admin@astroparihar.com" className="text-[#713B32] underline">
+                  admin@astroparihar.com
                 </a>
               </span>
               <span>
                 Legal:{' '}
-                <a href="mailto:astroparihar06@gmail.com" className="text-[#713B32] underline">
-                  astroparihar06@gmail.com
+                <a href="mailto:admin@astroparihar.com" className="text-[#713B32] underline">
+                  admin@astroparihar.com
                 </a>
               </span>
             </p>

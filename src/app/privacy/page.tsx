@@ -18,7 +18,7 @@ export default function PrivacyPolicyPage() {
           <h1 className="text-3xl sm:text-4xl font-extrabold text-[#292522]">Privacy Policy</h1>
           <p className="text-sm text-[#6B5E55]">
             Effective Date: 14/08/2026 • Operator: VAYORIX PRIVATE LIMITED • Privacy Contact:
-            astroparihar06@gmail.com
+            admin@astroparihar.com
           </p>
         </div>
 
@@ -117,7 +117,7 @@ export default function PrivacyPolicyPage() {
             <p>
               Depending on applicable law, you may have rights to access, correct, delete, restrict,
               object, port data, withdraw consent and object to certain marketing or automated
-              processing. Contact astroparihar06@gmail.com.
+              processing. Contact admin@astroparihar.com.
             </p>
           </section>
 
@@ -141,7 +141,7 @@ export default function PrivacyPolicyPage() {
           <section className="space-y-2">
             <h2 className="text-lg font-bold text-foreground">12. Complaints</h2>
             <p>
-              Contact astroparihar06@gmail.com first. Where applicable, you may also complain to the
+              Contact admin@astroparihar.com first. Where applicable, you may also complain to the
               data protection regulator in your jurisdiction, including the UK Information
               Commissioner&apos;s Office for UK users.
             </p>
@@ -174,14 +174,14 @@ export default function PrivacyPolicyPage() {
             <p className="flex flex-wrap gap-4 pt-1">
               <span>
                 Privacy:{' '}
-                <a href="mailto:astroparihar06@gmail.com" className="text-[#713B32] underline">
-                  astroparihar06@gmail.com
+                <a href="mailto:admin@astroparihar.com" className="text-[#713B32] underline">
+                  admin@astroparihar.com
                 </a>
               </span>
               <span>
                 Support:{' '}
-                <a href="mailto:astroparihar06@gmail.com" className="text-[#713B32] underline">
-                  astroparihar06@gmail.com
+                <a href="mailto:admin@astroparihar.com" className="text-[#713B32] underline">
+                  admin@astroparihar.com
                 </a>
               </span>
             </p>

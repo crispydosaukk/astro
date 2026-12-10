@@ -26,6 +26,9 @@ import {
 import AppImage from '@/components/ui/AppImage';
 import { toast } from 'sonner';
 import { useCurrency } from '@/lib/CurrencyContext';
+import { logAuditEvent } from '@/lib/auditLogService';
+
+const ROLE_OPTIONS = ['customer', 'astrologer', 'reviewer', 'admin', 'super_admin'] as const;
 
 interface AdminUserItem {
   id: string;
@@ -33,6 +36,7 @@ interface AdminUserItem {
   email?: string;
   phone?: string;
   dob?: string;
+  role: string;
   plan: string;
   joined: string;
   lastActive: string;
@@ -89,6 +93,7 @@ export default function AdminUsersTable() {
           email,
           phone,
           dob: data.dob || data.dateOfBirth || undefined,
+          role: String(data.role || 'customer').toLowerCase(),
           plan: data.plan || 'Free',
           joined: joinedDate,
           lastActive: data.lastActive || 'Today',
@@ -118,16 +123,61 @@ export default function AdminUsersTable() {
 
   const handleToggleStatus = async (userId: string, currentStatus: 'active' | 'suspended') => {
     const newStatus = currentStatus === 'active' ? 'suspended' : 'active';
+    const targetUser = users.find((u) => u.id === userId);
     try {
       await updateDoc(doc(db, 'users', userId), { status: newStatus });
       setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, status: newStatus } : u)));
       if (selectedUser?.id === userId) {
         setSelectedUser((prev) => (prev ? { ...prev, status: newStatus } : null));
       }
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Users & Roles',
+        category: 'status',
+        action: newStatus === 'suspended' ? 'USER_SUSPENDED' : 'USER_REACTIVATED',
+        entity: `User: ${targetUser?.name || userId}`,
+        entityId: userId,
+        previousValue: currentStatus,
+        newValue: newStatus,
+        severity: newStatus === 'suspended' ? 'warning' : 'info',
+        details: `Updated user account status from "${currentStatus}" to "${newStatus}" (${targetUser?.email || targetUser?.phone || userId}).`,
+      });
       toast.success(`User status updated to ${newStatus}`);
     } catch (err) {
       console.error(err);
       toast.error('Failed to update user status');
+    }
+  };
+
+  const handleUpdateUserRole = async (userId: string, previousRole: string, newRole: string) => {
+    const normalizedNewRole = newRole.trim().toLowerCase();
+    if (!normalizedNewRole || normalizedNewRole === previousRole) return;
+    const targetUser = users.find((u) => u.id === userId);
+    try {
+      await updateDoc(doc(db, 'users', userId), {
+        role: normalizedNewRole,
+        updatedAt: new Date().toISOString(),
+      });
+      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: normalizedNewRole } : u)));
+      if (selectedUser?.id === userId) {
+        setSelectedUser((prev) => (prev ? { ...prev, role: normalizedNewRole } : null));
+      }
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Users & Roles',
+        category: 'role_user',
+        action: 'USER_ROLE_UPDATED',
+        entity: `User: ${targetUser?.name || userId}`,
+        entityId: userId,
+        previousValue: previousRole || 'customer',
+        newValue: normalizedNewRole,
+        severity: normalizedNewRole.includes('admin') ? 'warning' : 'info',
+        details: `Changed user role for ${targetUser?.name || userId} from "${previousRole || 'customer'}" to "${normalizedNewRole}".`,
+      });
+      toast.success(`User role updated to ${normalizedNewRole}`);
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to update user role');
     }
   };
 
@@ -248,7 +298,7 @@ export default function AdminUsersTable() {
                   User / Contact Info
                 </th>
                 <th className="px-5 py-3.5 text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Plan
+                  Plan / Role
                 </th>
                 <th className="px-5 py-3.5 text-xs font-bold text-slate-400 uppercase tracking-wider">
                   Wallet Balance
@@ -331,19 +381,34 @@ export default function AdminUsersTable() {
                       </div>
                     </td>
 
-                    {/* Plan */}
+                    {/* Plan & Role */}
                     <td className="px-5 py-4 whitespace-nowrap">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          user.plan === 'Annual'
-                            ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
-                            : user.plan === 'Premium'
-                              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                              : 'bg-slate-800 text-slate-300 border border-slate-700'
-                        }`}
-                      >
-                        {user.plan}
-                      </span>
+                      <div className="flex flex-col items-start gap-1">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                            user.plan === 'Annual'
+                              ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
+                              : user.plan === 'Premium'
+                                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                                : 'bg-slate-800 text-slate-300 border border-slate-700'
+                          }`}
+                        >
+                          {user.plan}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                            user.role === 'super_admin' || user.role === 'admin'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                              : user.role === 'reviewer'
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : user.role === 'astrologer'
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  : 'bg-slate-800/80 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {user.role || 'customer'}
+                        </span>
+                      </div>
                     </td>
 
                     {/* Wallet Balance */}
@@ -536,6 +601,22 @@ export default function AdminUsersTable() {
                         <span className="font-mono font-extrabold text-emerald-400 text-sm">
                           {formatPrice(selectedUser.walletBalance)}
                         </span>
+                      </div>
+
+                      {/* Assign / Update Role */}
+                      <div className="flex items-center justify-between py-1.5 border-b border-slate-800/80 gap-3">
+                        <span className="text-slate-400">Account Role:</span>
+                        <select
+                          value={selectedUser.role}
+                          onChange={(e) => handleUpdateUserRole(selectedUser.id, selectedUser.role, e.target.value)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-amber-300 uppercase outline-none focus:border-amber-400"
+                        >
+                          {ROLE_OPTIONS.map((r) => (
+                            <option key={r} value={r}>
+                              {r.replace('_', ' ')}
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
                       {/* Joined Date */}

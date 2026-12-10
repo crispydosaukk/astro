@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import {
   DEFAULT_SERVICE_DETAIL_PAGES,
   SERVICE_DETAILS_DOC_ID,
@@ -70,6 +71,18 @@ export async function POST(request: NextRequest) {
         },
         { merge: true }
       );
+
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'Service Detail Pages',
+      category: 'content',
+      action: 'APP_SERVICE_DETAILS_UPDATED',
+      entity: 'App Service Detail Pages',
+      entityId: 'service_details',
+      newValue: 'Published live',
+      details: 'Updated Service Detail Pages content in App Dynamic CMS.',
+    });
 
     return NextResponse.json(
       {

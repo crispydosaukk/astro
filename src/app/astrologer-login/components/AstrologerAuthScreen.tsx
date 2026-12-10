@@ -287,7 +287,7 @@ export default function AstrologerAuthScreen() {
             message:
               data.error ||
               cmsLogin.suspendedFallbackMessage ||
-              'Your astrologer dashboard access is currently disabled by the administrator. Please contact admin support.',
+              `Your astrologer dashboard access is currently disabled by Admin. Please contact Admin (${supportEmail}).`,
           });
           setIsLoading(false);
           return;

@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import type { ReviewCandidate } from './ReviewWorkspace';
 import { Star, CheckCircle, Loader2 } from 'lucide-react';
 import { updateCandidateStatus } from '@/lib/firebase/candidateService';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 interface ReviewFormData {
   knowledgeScore: number;
@@ -93,6 +94,17 @@ export default function ReviewScoringForm({ candidate }: ReviewScoringFormProps)
         applicationStatus:
           data.recommendation === 'approve-probation' ? 'Approved' :
           data.recommendation === 'reject' ? 'Rejected' : 'Human Review',
+      });
+      logAuditEvent({
+        source: 'AI Agent Dashboard',
+        module: 'Human Review Rubric',
+        category: 'review',
+        action: 'REVIEW_SCORE_SUBMITTED',
+        entity: `Candidate: ${candidate.name}`,
+        entityId: candidate.id,
+        newValue: `${averageScore}/10 · ${data.recommendation}`,
+        details: `Submitted committee rubric score (${averageScore}/10) with recommendation "${data.recommendation}" for ${candidate.name}.`,
+        severity: 'info',
       });
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 4000);

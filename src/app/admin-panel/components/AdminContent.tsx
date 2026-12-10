@@ -5,6 +5,8 @@ import AdminCharts from './AdminCharts';
 import AdminUsersTable from './AdminUsersTable';
 import AdminAstrologersTable from './AdminAstrologersTable';
 import AdminAstrologerEarningsTracker from './AdminAstrologerEarningsTracker';
+import AdminProbationTracker from './AdminProbationTracker';
+import AdminAuditLogsTracker from './AdminAuditLogsTracker';
 import AdminAstrologerApplicationsTable from './AdminAstrologerApplicationsTable';
 import AdminAppointmentsTable from './AdminAppointmentsTable';
 import AdminPaymentsTable from './AdminPaymentsTable';
@@ -252,6 +254,8 @@ export default function AdminContent({ activeTab = 'tab-overview' }: { activeTab
         {activeTab === 'tab-users' && <AdminUsersTable />}
         {activeTab === 'tab-astrologers' && <AdminAstrologersTable />}
         {activeTab === 'tab-astrologer-earnings' && <AdminAstrologerEarningsTracker />}
+        {activeTab === 'tab-probation' && <AdminProbationTracker />}
+        {activeTab === 'tab-audit-logs' && <AdminAuditLogsTracker />}
         {activeTab === 'tab-applications' && <AdminAstrologerApplicationsTable />}
         {activeTab === 'tab-appointments' && <AdminAppointmentsTable />}
         {activeTab === 'tab-payments' && <AdminPaymentsTable />}

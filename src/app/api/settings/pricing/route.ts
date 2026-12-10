@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSettings, updateSettings, getPricingSettings, DEFAULT_AI_SESSION_PACKAGES, AISessionPackage } from '@/lib/settings';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
 
@@ -79,6 +80,19 @@ export async function POST(req: NextRequest) {
     };
 
     await updateSettings(updatedData);
+
+    await recordServerAudit({
+      req,
+      source: 'Admin Panel',
+      module: 'Pricing & Plans',
+      category: 'settings',
+      action: 'PRICING_SETTINGS_UPDATED',
+      entity: 'Platform Dynamic Pricing',
+      entityId: 'settings/general',
+      previousValue: `Chat ₹${current.aiChatPricePerMinute ?? 25} / Call ₹${current.aiVoicePricePerMinute ?? 25}`,
+      newValue: `Chat ₹${updatedData.aiChatPricePerMinute} / Call ₹${updatedData.aiVoicePricePerMinute} / Parihara ₹${updatedData.pariharaPlanPrice}`,
+      details: 'Updated dynamic pricing, USD/INR rates, trial minutes, and session packages.',
+    });
 
     return NextResponse.json({
       success: true,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase/config';
 import { doc, updateDoc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,6 +50,19 @@ export async function POST(req: NextRequest) {
         updatedAt: serverTimestamp()
       }, { merge: true });
 
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'status',
+        action: 'ASTROLOGER_FULL_TIME_APPROVED',
+        entity: `Astrologer ID: ${astrologerId}`,
+        entityId: astrologerId,
+        previousValue: 'probation',
+        newValue: 'full_time',
+        details: adminNotes,
+      });
+
       return NextResponse.json({
         success: true,
         message: 'Astrologer approved as Full-Time Astrologer. Dashboard restrictions lifted.',
@@ -68,6 +82,19 @@ export async function POST(req: NextRequest) {
       };
 
       await setDoc(astRef, updateData, { merge: true });
+
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'status',
+        action: 'ASTROLOGER_PROBATION_EXTENDED',
+        entity: `Astrologer ID: ${astrologerId}`,
+        entityId: astrologerId,
+        previousValue: 'probation',
+        newValue: newEndDate.substring(0, 10),
+        details: `Extended probation by ${extensionMonths} month(s). ${adminNotes}`,
+      });
 
       return NextResponse.json({
         success: true,

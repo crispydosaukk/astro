@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase/config';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import { THEORY_QUESTIONS } from '@/lib/theoryQuestions';
 
 export const dynamic = 'force-dynamic';
@@ -135,6 +136,18 @@ export async function POST(req: NextRequest) {
       const docRef = doc(db, 'settings', 'assessment_config');
       await setDoc(docRef, payload, { merge: true });
     }
+
+    await recordServerAudit({
+      req,
+      source: 'AI Agent Dashboard',
+      module: 'Assessment Settings',
+      category: 'settings',
+      action: 'ASSESSMENT_SETTINGS_UPDATED',
+      entity: 'Candidate Assessment Config',
+      entityId: 'assessment_config',
+      newValue: `Threshold ${payload.passingThreshold}% · ${payload.questionCount} Qs`,
+      details: `Updated assessment weights & questions (passing threshold ${payload.passingThreshold}%, ${payload.customQuestions.length} custom questions).`,
+    });
 
     return NextResponse.json({
       success: true,

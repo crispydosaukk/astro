@@ -8,6 +8,7 @@ import {
   mergeAppScreensCms,
 } from '@/lib/appScreensCmsConfig';
 import { NO_CACHE_CORS_HEADERS, stripUndefinedDeep } from '@/lib/noCacheHeaders';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -103,6 +104,22 @@ export async function POST(request: NextRequest) {
       },
       { merge: true }
     );
+
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'All App Screens CMS',
+      category: 'content',
+      action: resetSection ? 'APP_CMS_SECTION_RESET' : 'APP_CMS_UPDATED',
+      entity: section ? `App Screen Section: ${section}` : resetSection ? `Reset Section: ${resetSection}` : 'All App Screens Config',
+      entityId: String(section || resetSection || 'all_screens'),
+      newValue: resetSection ? 'Reset to defaults' : 'Published live',
+      details: resetSection
+        ? `Reset "${resetSection}" in Mobile App Screens CMS back to defaults.`
+        : section
+        ? `Updated App Dynamic CMS section "${section}".`
+        : 'Updated full App Dynamic CMS configuration.',
+    });
 
     return NextResponse.json(
       {

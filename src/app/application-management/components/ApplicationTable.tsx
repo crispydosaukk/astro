@@ -17,6 +17,7 @@ import {
   AlertCircle,
   Ban,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { Candidate } from '@/lib/firebase/candidateService';
 
@@ -24,18 +25,22 @@ interface ApplicationTableProps {
   candidates: Candidate[];
   onUpdateStatus: (id: string, newLifecycle: string, newAppStatus: string) => Promise<void>;
   onSuspendToggle?: (cand: Candidate, suspend: boolean) => Promise<void>;
+  onDeleteApplications?: (ids: string[]) => Promise<void>;
 }
 
 export default function ApplicationTable({
   candidates,
   onUpdateStatus,
   onSuspendToggle,
+  onDeleteApplications,
 }: ApplicationTableProps) {
   const [page, setPage] = useState(1);
   const [actionOpen, setActionOpen] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmState, setConfirmState] = useState<{
-    candidate: Candidate;
-    action: 'suspend' | 'unsuspend' | 'reject';
+    candidate?: Candidate;
+    ids?: string[];
+    action: 'suspend' | 'unsuspend' | 'reject' | 'delete' | 'bulk_delete';
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
@@ -48,24 +53,66 @@ export default function ApplicationTable({
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
+  const pageIds = paginated.map((c) => c.id);
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+
+  const toggleSelectAllPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        pageIds.forEach((id) => next.delete(id));
+      } else {
+        pageIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const handleConfirmAction = async () => {
     if (!confirmState) return;
     setConfirmBusy(true);
     try {
-      const { candidate, action } = confirmState;
-      if (action === 'suspend') {
+      const { candidate, ids, action } = confirmState;
+      if (action === 'delete' && candidate) {
+        if (onDeleteApplications) {
+          await onDeleteApplications([candidate.id]);
+        }
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(candidate.id);
+          return next;
+        });
+      } else if (action === 'bulk_delete' && ids && ids.length > 0) {
+        if (onDeleteApplications) {
+          await onDeleteApplications(ids);
+        }
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          ids.forEach((id) => next.delete(id));
+          return next;
+        });
+      } else if (action === 'suspend' && candidate) {
         if (onSuspendToggle) {
           await onSuspendToggle(candidate, true);
         } else {
           await onUpdateStatus(candidate.id, 'suspended', 'Suspended');
         }
-      } else if (action === 'unsuspend') {
+      } else if (action === 'unsuspend' && candidate) {
         if (onSuspendToggle) {
           await onSuspendToggle(candidate, false);
         } else {
           await onUpdateStatus(candidate.id, 'probation', 'Approved');
         }
-      } else if (action === 'reject') {
+      } else if (action === 'reject' && candidate) {
         await onUpdateStatus(candidate.id, 'rejected', 'Rejected');
       }
       setConfirmState(null);
@@ -104,10 +151,58 @@ export default function ApplicationTable({
 
   return (
     <div className="card-elevated overflow-hidden">
+      {selectedIds.size > 0 && (
+        <div className="px-4 py-2.5 bg-rose-50 dark:bg-rose-950/30 border-b border-rose-200 dark:border-rose-900/50 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3 text-xs">
+            <span className="font-bold text-rose-700 dark:text-rose-300">
+              {selectedIds.size} application{selectedIds.size > 1 ? 's' : ''} selected
+            </span>
+            {candidates.length > paginated.length && selectedIds.size < candidates.length && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set(candidates.map((c) => c.id)))}
+                className="underline font-semibold text-primary hover:opacity-80"
+              >
+                Select all {candidates.length} filtered
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="text-muted-foreground hover:text-foreground font-medium"
+            >
+              Clear selection
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setConfirmState({
+                ids: Array.from(selectedIds),
+                action: 'bulk_delete',
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors shadow-xs"
+          >
+            <Trash2 size={13} />
+            Delete Selected ({selectedIds.size})
+          </button>
+        </div>
+      )}
+
       <div className="overflow-x-auto scrollbar-thin">
-        <table className="w-full min-w-[1200px]">
+        <table className="w-full min-w-[1240px]">
           <thead>
             <tr>
+              <th className="table-header-cell w-10 text-center">
+                <input
+                  type="checkbox"
+                  checked={allPageSelected}
+                  onChange={toggleSelectAllPage}
+                  aria-label="Select all applications on page"
+                  className="w-4 h-4 rounded border-border accent-rose-600 cursor-pointer"
+                />
+              </th>
               <th className="table-header-cell">Applicant</th>
               <th className="table-header-cell">App ID</th>
               <th className="table-header-cell">Source / Campaign</th>
@@ -125,7 +220,7 @@ export default function ApplicationTable({
           <tbody>
             {paginated.length === 0 ? (
               <tr>
-                <td colSpan={12} className="py-12 text-center text-muted-foreground">
+                <td colSpan={13} className="py-12 text-center text-muted-foreground">
                   <UserCheck size={32} className="mx-auto text-muted-foreground/30 mb-2" />
                   <p className="font-semibold text-sm">No applications found</p>
                   <p className="text-xs">Candidates entering the application and onboarding funnel will appear here.</p>
@@ -167,7 +262,21 @@ export default function ApplicationTable({
                     );
 
                 return (
-                  <tr key={cand.id} className="table-row group">
+                  <tr
+                    key={cand.id}
+                    className={`table-row group ${selectedIds.has(cand.id) ? 'bg-rose-50/60 dark:bg-rose-950/20' : ''}`}
+                  >
+                    {/* Checkbox */}
+                    <td className="table-cell text-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(cand.id)}
+                        onChange={() => toggleSelectRow(cand.id)}
+                        aria-label={`Select ${cand.name}`}
+                        className="w-4 h-4 rounded border-border accent-rose-600 cursor-pointer"
+                      />
+                    </td>
+
                     {/* Applicant */}
                     <td className="table-cell">
                       <div className="flex items-center gap-2.5">
@@ -304,6 +413,14 @@ export default function ApplicationTable({
                         >
                           <Eye size={14} />
                         </Link>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmState({ candidate: cand, action: 'delete' })}
+                          className="btn-ghost p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded"
+                          title="Delete Application"
+                        >
+                          <Trash2 size={14} />
+                        </button>
                         <div className="relative">
                           <button
                             onClick={() => setActionOpen(actionOpen === cand.id ? null : cand.id)}
@@ -389,6 +506,19 @@ export default function ApplicationTable({
                                     </button>
                                   </>
                                 )}
+
+                                <div className="my-1 border-t border-border/70" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActionOpen(null);
+                                    setConfirmState({ candidate: cand, action: 'delete' });
+                                  }}
+                                  className="w-full text-left px-3 py-2 text-xs hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-700 dark:text-rose-400 font-semibold"
+                                >
+                                  <Trash2 size={12} />
+                                  Delete Application
+                                </button>
                               </div>
                             </>
                           )}
@@ -446,26 +576,40 @@ export default function ApplicationTable({
         variant={
           confirmState?.action === 'unsuspend'
             ? 'primary'
-            : confirmState?.action === 'suspend'
+            : confirmState?.action === 'suspend' ||
+              confirmState?.action === 'delete' ||
+              confirmState?.action === 'bulk_delete'
             ? 'danger'
             : 'warning'
         }
         title={
-          confirmState?.action === 'suspend'
+          confirmState?.action === 'bulk_delete'
+            ? `Delete ${confirmState.ids?.length || 0} Selected Applications?`
+            : confirmState?.action === 'delete'
+            ? `Delete Application for ${confirmState?.candidate?.name || 'Candidate'}?`
+            : confirmState?.action === 'suspend'
             ? 'Suspend Astrologer?'
             : confirmState?.action === 'unsuspend'
             ? 'Restore Astrologer Access?'
             : 'Reject Application?'
         }
         description={
-          confirmState?.action === 'suspend'
+          confirmState?.action === 'bulk_delete'
+            ? `Are you sure you want to permanently delete ${confirmState.ids?.length || 0} selected applications? This removes them from both the AI Agent Dashboard and Admin Onboarding.`
+            : confirmState?.action === 'delete'
+            ? `Are you sure you want to permanently delete ${confirmState?.candidate?.name || 'this candidate'}'s application? This action cannot be undone.`
+            : confirmState?.action === 'suspend'
             ? `Are you sure you want to suspend ${confirmState?.candidate?.name || 'this astrologer'}? They will be taken offline immediately, hidden from the website & mobile app, and locked out of their Astrologer Dashboard.`
             : confirmState?.action === 'unsuspend'
             ? `Restore ${confirmState?.candidate?.name || 'this astrologer'} to active probation status and re-enable their Astrologer Portal & directory listing?`
             : `Are you sure you want to reject the application for ${confirmState?.candidate?.name || 'this candidate'}?`
         }
         confirmText={
-          confirmState?.action === 'suspend'
+          confirmState?.action === 'bulk_delete'
+            ? `Yes, Delete (${confirmState.ids?.length || 0})`
+            : confirmState?.action === 'delete'
+            ? 'Yes, Delete'
+            : confirmState?.action === 'suspend'
             ? 'Yes, Suspend'
             : confirmState?.action === 'unsuspend'
             ? 'Restore Access'

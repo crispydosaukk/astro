@@ -91,34 +91,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Fetch full astrologer profile from database
-    let profileData: any = null;
+    // 2. Fetch full astrologer + candidate profile from database (so real name/details are always preserved & healed)
+    const isGenericName = (val: any): boolean => {
+      const s = String(val || '').trim().toLowerCase();
+      return !s || ['verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(s);
+    };
+
+    let astProfileData: any = null;
+    let candProfileData: any = null;
     let targetAstrologerId = astrologerId;
 
     if (targetAstrologerId) {
       try {
-        const docSnap = await adminDb.collection('astrologers').doc(targetAstrologerId).get();
-        if (docSnap.exists) {
-          profileData = { id: docSnap.id, ...docSnap.data() };
-        } else {
-          const candSnap = await adminDb.collection('candidates').doc(targetAstrologerId).get();
-          if (candSnap.exists) {
-            profileData = { id: candSnap.id, ...candSnap.data() };
-          }
-        }
+        const [docSnap, candSnap] = await Promise.all([
+          adminDb.collection('astrologers').doc(targetAstrologerId).get(),
+          adminDb.collection('candidates').doc(targetAstrologerId).get(),
+        ]);
+        if (docSnap.exists) astProfileData = { id: docSnap.id, ...docSnap.data() };
+        if (candSnap.exists) candProfileData = { id: candSnap.id, ...candSnap.data() };
       } catch (e) {
         console.warn('Error fetching by astrologerId:', e);
       }
     }
 
-    if (!profileData) {
+    if (!astProfileData) {
       try {
         const astSnap = await adminDb.collection('astrologers').get();
         for (const doc of astSnap.docs) {
           const d = doc.data();
           const dPhone = String(d.phone || d.whatsapp || '').replace(/\D/g, '');
           if (dPhone.endsWith(last10)) {
-            profileData = { id: doc.id, ...d };
+            astProfileData = { id: doc.id, ...d };
             targetAstrologerId = doc.id;
             break;
           }
@@ -126,19 +129,40 @@ export async function POST(req: NextRequest) {
       } catch (e) {}
     }
 
-    if (!profileData) {
+    if (!candProfileData) {
       try {
         const candSnap = await adminDb.collection('candidates').get();
         for (const doc of candSnap.docs) {
           const d = doc.data();
-          const dPhone = String(d.phone || d.whatsapp || '').replace(/\D/g, '');
-          if (dPhone.endsWith(last10)) {
-            profileData = { id: doc.id, ...d };
-            targetAstrologerId = doc.id;
+          const dPhone = String(d.phone || d.whatsapp || d.applicationData?.phone || '').replace(/\D/g, '');
+          if (dPhone.endsWith(last10) || (targetAstrologerId && doc.id === targetAstrologerId)) {
+            candProfileData = { id: doc.id, ...d };
+            if (!targetAstrologerId) targetAstrologerId = doc.id;
             break;
           }
         }
       } catch (e) {}
+    }
+
+    const profileData: any =
+      astProfileData || candProfileData
+        ? { ...(candProfileData || {}), ...(astProfileData || {}) }
+        : null;
+    if (profileData) {
+      const candidateRealName = [
+        astProfileData?.name,
+        candProfileData?.name,
+        candProfileData?.fullName,
+        candProfileData?.applicationData?.name,
+        candProfileData?.applicationData?.fullName,
+      ].find((n) => !isGenericName(n));
+      if (candidateRealName) {
+        profileData.name = String(candidateRealName).trim();
+      }
+      if (!profileData.email && candProfileData?.email) profileData.email = candProfileData.email;
+      if (!profileData.city && (candProfileData?.city || candProfileData?.location)) {
+        profileData.city = candProfileData.city || candProfileData.location;
+      }
     }
 
     // 2b. Strictly block suspended or deactivated accounts from logging in
@@ -203,9 +227,12 @@ export async function POST(req: NextRequest) {
         ? `${profileData.experienceYears}+ Years`
         : profileData?.experience || '';
 
+    const resolvedDisplayName = !isGenericName(profileData?.name)
+      ? String(profileData.name).trim()
+      : 'Verified Astrologer';
+
     const astrologerDoc: Record<string, any> = {
       id: uid,
-      name: profileData?.name || 'Verified Astrologer',
       phone: formattedPhone,
       email: profileData?.email || '',
       status: preservedStatus,
@@ -215,6 +242,10 @@ export async function POST(req: NextRequest) {
       lastLoginAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+    // Only persist a real name (never overwrite or poison Firestore with 'Verified Astrologer')
+    if (!isGenericName(profileData?.name)) {
+      astrologerDoc.name = String(profileData.name).trim();
+    }
     if (resolvedBio) astrologerDoc.bio = resolvedBio;
     if (resolvedSpecialisation) astrologerDoc.specialisation = resolvedSpecialisation;
     if (resolvedLanguages.length > 0) astrologerDoc.languages = resolvedLanguages;
@@ -236,7 +267,7 @@ export async function POST(req: NextRequest) {
       astrologer: {
         id: uid,
         originalId: targetAstrologerId || uid,
-        name: profileData?.name || 'Verified Astrologer',
+        name: resolvedDisplayName,
         phone: formattedPhone,
         email: profileData?.email || '',
         status: preservedStatus,

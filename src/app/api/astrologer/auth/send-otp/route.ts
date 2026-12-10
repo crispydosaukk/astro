@@ -146,6 +146,72 @@ export async function POST(req: NextRequest) {
     const restriction = checkAccountRestriction(foundRecord);
     if (restriction.blocked) {
       const isSuspended = restriction.type === 'suspended';
+
+      // Look up registered email (from foundRecord or candidates fallback) and deliver suspension email if real email exists
+      let targetEmail = String(foundRecord.email || foundRecord.applicationData?.email || '').trim();
+      let targetName = String(foundRecord.name || foundRecord.fullName || 'Astrologer').trim();
+      if ((!targetEmail || targetName === 'Verified Astrologer') && sourceCollection === 'astrologers') {
+        try {
+          const candDoc = await adminDb.collection('candidates').doc(String(foundRecord.id)).get();
+          const cData = candDoc.exists ? candDoc.data() || {} : {};
+          if (!targetEmail && cData.email) targetEmail = String(cData.email).trim();
+          if ((!targetName || targetName === 'Verified Astrologer') && cData.name) {
+            targetName = String(cData.name).trim();
+          }
+        } catch {}
+      }
+
+      const isPlaceholderEmail =
+        !targetEmail ||
+        !targetEmail.includes('@') ||
+        ['@astroparihar.verified', '@jyotish.in', '@kundali.org'].some((dom) =>
+          targetEmail.toLowerCase().endsWith(dom)
+        );
+      let emailDelivered = false;
+      const lastSentMs = foundRecord.lastSuspensionLoginEmailAt
+        ? Date.parse(String(foundRecord.lastSuspensionLoginEmailAt))
+        : 0;
+      const cooldownPassed = !lastSentMs || Date.now() - lastSentMs > 6 * 60 * 60 * 1000;
+
+      if (!isPlaceholderEmail && cooldownPassed) {
+        try {
+          const noticeSubject = isSuspended
+            ? 'AstroParihar Login Alert: Your Astrologer Account Is Suspended'
+            : 'AstroParihar Login Alert: Your Astrologer Account Is Deactivated';
+          const noticeBody = [
+            `Namaste ${targetName} Ji,`,
+            '',
+            isSuspended
+              ? 'We noticed a login attempt on your AstroParihar Astrologer account, which is currently SUSPENDED.'
+              : 'We noticed a login attempt on your AstroParihar Astrologer account, which is currently DEACTIVATED.',
+            restriction.reason ? `Reason: ${restriction.reason}` : '',
+            '',
+            'Please contact Admin Support at admin@astroparihar.com to review or reactivate your account.',
+            '',
+            'Regards,',
+            'Team AstroParihar',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const smtpRes = await sendSmtpEmail({
+            to: targetEmail,
+            subject: noticeSubject,
+            body: noticeBody,
+            candidateName: targetName,
+            candidateId: String(foundRecord.id || ''),
+          });
+          if (smtpRes.success) {
+            emailDelivered = true;
+            await adminDb
+              .collection(sourceCollection)
+              .doc(String(foundRecord.id))
+              .set({ lastSuspensionLoginEmailAt: new Date().toISOString() }, { merge: true })
+              .catch(() => {});
+          }
+        } catch {}
+      }
+
       return NextResponse.json(
         {
           success: false,
@@ -155,11 +221,13 @@ export async function POST(req: NextRequest) {
           deactivated: !isSuspended,
           status: isSuspended ? 'suspended' : 'deactivated',
           reason: restriction.reason || '',
+          adminEmail: 'admin@astroparihar.com',
+          emailDelivered,
           error: isSuspended
-            ? `Your astrologer account has been suspended by the administrator.${
-                restriction.reason ? ` Reason: ${restriction.reason}` : ''
-              } Your Astrologer Dashboard access is disabled. Please contact admin support.`
-            : 'Your astrologer account has been deactivated by the administrator. Your Astrologer Dashboard access is currently disabled. Please contact admin support to reactivate.',
+            ? `Your astrologer account is suspended by Admin.${
+                restriction.reason ? ` Reason: ${restriction.reason}.` : ''
+              } Please contact Admin (admin@astroparihar.com) for reactivation.`
+            : 'Your astrologer account is currently deactivated by Admin. Please contact Admin (admin@astroparihar.com) to reactivate.',
         },
         { status: 403 }
       );

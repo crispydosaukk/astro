@@ -10,6 +10,7 @@ import {
   deleteCandidateFromFirestore,
   updateCandidateStatus 
 } from '@/lib/firebase/candidateService';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 interface DuplicatePair {
   id: string;
@@ -79,6 +80,18 @@ export default function DuplicatesPage() {
   const handleMerge = async (pair: DuplicatePair) => {
     try {
       await deleteCandidateFromFirestore(pair.candidateB.id);
+      logAuditEvent({
+        source: 'AI Agent Dashboard',
+        module: 'Duplicate Resolution',
+        category: 'deletion',
+        action: 'DUPLICATE_CANDIDATE_MERGED',
+        entity: `Merged ${pair.candidateB.name} into ${pair.candidateA.name}`,
+        entityId: pair.candidateB.id,
+        previousValue: 'duplicate_pair',
+        newValue: 'merged',
+        details: `Merged duplicate candidate ${pair.candidateB.name} (${pair.candidateB.id}) into ${pair.candidateA.name} (${pair.candidateA.id}).`,
+        severity: 'warning',
+      });
       setDuplicatePairs(prev => prev.map(p => p.id === pair.id ? { ...p, status: 'merged' } : p));
       setActionMessage(`Merged ${pair.candidateB.name} into ${pair.candidateA.name}!`);
       setTimeout(() => setActionMessage(null), 3000);
@@ -88,12 +101,34 @@ export default function DuplicatesPage() {
   };
 
   const handleMarkFalsePositive = (pairId: string) => {
+    logAuditEvent({
+      source: 'AI Agent Dashboard',
+      module: 'Duplicate Resolution',
+      category: 'status',
+      action: 'DUPLICATE_MARKED_FALSE_POSITIVE',
+      entity: `Duplicate Pair`,
+      entityId: pairId,
+      newValue: 'false_positive',
+      details: `Marked duplicate pair ${pairId} as false positive.`,
+      severity: 'info',
+    });
     setDuplicatePairs(prev => prev.map(p => p.id === pairId ? { ...p, status: 'false_positive' } : p));
     setActionMessage('Marked as false positive. Both profiles retained independently.');
     setTimeout(() => setActionMessage(null), 3000);
   };
 
   const handleConfirm = (pairId: string) => {
+    logAuditEvent({
+      source: 'AI Agent Dashboard',
+      module: 'Duplicate Resolution',
+      category: 'status',
+      action: 'DUPLICATE_CONFIRMED',
+      entity: `Duplicate Pair`,
+      entityId: pairId,
+      newValue: 'confirmed',
+      details: `Confirmed duplicate candidate pair ${pairId}.`,
+      severity: 'info',
+    });
     setDuplicatePairs(prev => prev.map(p => p.id === pairId ? { ...p, status: 'confirmed' } : p));
     setActionMessage('Confirmed duplicate pair.');
     setTimeout(() => setActionMessage(null), 3000);

@@ -62,8 +62,18 @@ interface AstrologerData {
   isFeatured: boolean;
   isFullTimeApproved: boolean;
   probationMonths?: number;
+  probationDaysTotal?: number;
+  probationDaysElapsed?: number;
+  probationDaysRemaining?: number;
+  probationOverdueDays?: number;
+  probationProgressPct?: number;
+  probationStartedAt?: string;
   probationTarget?: number;
   probationEndDate?: string;
+  checkpointsCompleted?: number;
+  checkpointsTotal?: number;
+  applicationChannel?: string;
+  channelLabel?: string;
   fullTimeApprovalRequested?: boolean;
   fullTimeApprovalRequestedAt?: string;
   realCompletedConsultations?: number;
@@ -317,8 +327,11 @@ export default function AdminAstrologersTable() {
       const data = await res.json();
       if (res.ok && data.success && data.astrologer) {
         replaceRow(data.astrologer);
+        const emailNote = data?.emailNotification?.sent
+          ? ` Email sent to ${data.emailNotification.recipient}.`
+          : '';
         toast.warning(
-          `${suspendTarget.name} SUSPENDED — removed from App/Web and Individual Dashboard locked.`
+          `${suspendTarget.name} SUSPENDED — removed from App/Web and Individual Dashboard locked.${emailNote}`
         );
         setSuspendTarget(null);
         setSuspensionReason('');
@@ -347,8 +360,11 @@ export default function AdminAstrologersTable() {
       const data = await res.json();
       if (res.ok && data.success && data.astrologer) {
         replaceRow(data.astrologer);
+        const emailNote = data?.emailNotification?.sent
+          ? ` Email sent to ${data.emailNotification.recipient}.`
+          : '';
         toast.success(
-          `${ast.name} UNSUSPENDED — account reactivated & Individual Dashboard restored.`
+          `${ast.name} UNSUSPENDED — account reactivated & Individual Dashboard restored.${emailNote}`
         );
       } else {
         toast.error(data.error || 'Failed to unsuspend astrologer');
@@ -1022,15 +1038,12 @@ export default function AdminAstrologersTable() {
                                       Number(ast.consultations || 0)
                                     );
                                     const target = Number(ast.probationTarget || 25);
-                                    const endMs = ast.probationEndDate
-                                      ? new Date(ast.probationEndDate).getTime()
-                                      : ast.createdAt
-                                      ? new Date(ast.createdAt).getTime() + Number(ast.probationMonths || 3) * 30 * 86400000
-                                      : 0;
-                                    const dLeft = endMs
-                                      ? Math.max(0, Math.ceil((endMs - Date.now()) / 86400000))
-                                      : Number(ast.probationMonths || 3) * 30;
-                                    return `${dLeft}d left • ${completed}/${target} calls`;
+                                    const elapsed = Number(ast.probationDaysElapsed || 0);
+                                    const total = Number(ast.probationDaysTotal || Number(ast.probationMonths || 3) * 30);
+                                    const overdue = Number(ast.probationOverdueDays || 0);
+                                    const dLeft = Number(ast.probationDaysRemaining ?? total);
+                                    const dayStr = overdue > 0 ? `Overdue ${overdue}d` : `Day ${elapsed || 1}/${total} (${dLeft}d left)`;
+                                    return `${dayStr} • ${completed}/${target} calls`;
                                   })()}
                                 </div>
                               )}

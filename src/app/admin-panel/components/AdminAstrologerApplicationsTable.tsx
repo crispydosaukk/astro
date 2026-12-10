@@ -24,11 +24,13 @@ import {
   Loader2,
   Send,
   Ban,
+  Trash2,
 } from 'lucide-react';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { db } from '@/lib/firebase/config';
 import { collection, getDocs } from 'firebase/firestore';
 import { toast } from 'sonner';
+import { classifyApplicationOrigin, isDirectApplicationRecord } from '@/lib/applicationChannel';
 
 // Define comprehensive astrologer application type
 export interface AstrologerApp {
@@ -115,33 +117,10 @@ function resolveApplicationChannel(app: Partial<AstrologerApp> & Record<string, 
   kind: 'app' | 'website' | 'other';
   label: string;
 } {
-  const platform = String(app.platform || '').toLowerCase().trim();
-  const submittedFrom = String(app.submittedFrom || '').toLowerCase().trim();
-  const source = String(app.source || '').trim();
-  const sourceLower = source.toLowerCase();
-
-  if (
-    platform === 'app' ||
-    submittedFrom.includes('app') ||
-    sourceLower.includes('mobile app') ||
-    sourceLower === 'app' ||
-    String(app.referenceId || '').startsWith('AP-') ||
-    Boolean(app.submittedAt)
-  ) {
-    return { kind: 'app', label: 'Mobile App' };
-  }
-  if (
-    platform === 'website' ||
-    submittedFrom.includes('web') ||
-    sourceLower === 'website' ||
-    sourceLower === 'web'
-  ) {
-    return { kind: 'website', label: 'Website' };
-  }
-  if (sourceLower === 'direct intake' || !source) {
-    return { kind: 'website', label: 'Website' };
-  }
-  return { kind: 'other', label: source };
+  const origin = classifyApplicationOrigin(app);
+  if (origin === 'direct_app') return { kind: 'app', label: 'Mobile App' };
+  if (origin === 'direct_web') return { kind: 'website', label: 'Website' };
+  return { kind: 'other', label: String(app.source || 'AI Agent').trim() };
 }
 
 function getAppStatusKind(
@@ -150,7 +129,17 @@ function getAppStatusKind(
 ): 'approved' | 'rejected' | 'suspended' | 'pending' {
   const st = String(rawStatus || '').toLowerCase().trim();
   if (isSuspended || st === 'suspended') return 'suspended';
-  if (st === 'approved' || st === 'active' || st === 'onboarded') return 'approved';
+  if (
+    st === 'approved' ||
+    st === 'active' ||
+    st === 'onboarded' ||
+    st === 'probation' ||
+    st === 'full_time' ||
+    st === 'full-time active' ||
+    st === 'verified'
+  ) {
+    return 'approved';
+  }
   if (st === 'rejected' || st === 'declined' || st === 'disqualified') return 'rejected';
   return 'pending';
 }
@@ -187,6 +176,9 @@ export default function AdminAstrologerApplicationsTable() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [suspendConfirm, setSuspendConfirm] = useState<{ app: AstrologerApp; suspend: boolean } | null>(null);
   const [suspendBusy, setSuspendBusy] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [deleteConfirm, setDeleteConfirm] = useState<{ ids: string[]; label: string } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -210,6 +202,17 @@ export default function AdminAstrologerApplicationsTable() {
       }
 
       // 2. Fetch from 'candidates' collection and merge so no request is missed
+      const isGenericName = (val: any): boolean => {
+        const s = String(val || '').trim().toLowerCase();
+        return !s || ['verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(s);
+      };
+      const pickRealName = (...vals: any[]): string => {
+        for (const v of vals) {
+          if (!isGenericName(v)) return String(v).trim();
+        }
+        return 'Astrologer Candidate';
+      };
+
       try {
         const snapCand = await getDocs(collection(db, 'candidates'));
         snapCand.forEach((docSnap) => {
@@ -219,7 +222,13 @@ export default function AdminAstrologerApplicationsTable() {
             ...d,
             ...existing,
             id: docSnap.id,
-            name: existing.name || d.name || 'Astrologer Candidate',
+            name: pickRealName(
+              existing.name,
+              d.name,
+              d.fullName,
+              d.applicationData?.name,
+              d.applicationData?.fullName
+            ),
             email: existing.email || d.email || '',
             phone: existing.phone || d.phone || d.whatsapp || '',
             whatsapp: existing.whatsapp || d.whatsapp || existing.phone || d.phone || '',
@@ -265,6 +274,21 @@ export default function AdminAstrologerApplicationsTable() {
       }
 
       const list = Array.from(appsMap.values())
+        .filter((item) => {
+          // Keep ONLY Website & Mobile App Direct Applications in Admin Panel.
+          // Exclude AI Agent discovery/outreach records so AI Agent Dashboard stays isolated.
+          if (isDirectApplicationRecord(item)) return true;
+          const hasAppSubmission = Boolean(
+            (item as any).appliedAt ||
+              (item as any).submittedAt ||
+              (item as any).aadhaarDocument ||
+              (item as any).panDocument ||
+              (item as any).referenceId
+          );
+          const srcLower = String(item.source || '').toLowerCase().trim();
+          const hasCampaign = Boolean((item as any).campaignName || (item as any).campaign);
+          return !hasCampaign && !srcLower && hasAppSubmission;
+        })
         .map((item) => {
           const bestIso =
             toIsoStringOrEmpty(item.appliedAt) ||
@@ -395,17 +419,29 @@ export default function AdminAstrologerApplicationsTable() {
         throw new Error(data?.error || `Failed to ${suspend ? 'suspend' : 'restore'} astrologer`);
       }
 
-      const nextStatus = suspend ? 'suspended' : 'approved';
+      const nextStatus = data?.astrologer?.status || (suspend ? 'suspended' : 'approved');
+      const resolvedName =
+        data?.astrologer?.name && data.astrologer.name !== 'Unknown Astrologer'
+          ? data.astrologer.name
+          : app.name;
       setApplications((prev) =>
         prev.map((a) =>
           a.id === app.id
-            ? { ...a, status: nextStatus, isSuspended: suspend, isVerified: !suspend, isOnline: false }
+            ? {
+                ...a,
+                name: resolvedName,
+                status: nextStatus,
+                isSuspended: suspend,
+                isVerified: !suspend,
+                isOnline: false,
+              }
             : a
         )
       );
       if (selectedApp && selectedApp.id === app.id) {
         setSelectedApp({
           ...selectedApp,
+          name: resolvedName,
           status: nextStatus,
           isSuspended: suspend,
           isVerified: !suspend,
@@ -413,16 +449,58 @@ export default function AdminAstrologerApplicationsTable() {
         });
       }
       setSuspendConfirm(null);
+      const emailInfo = data?.emailNotification?.sent
+        ? ` Notification email sent to ${data.emailNotification.recipient}.`
+        : '';
       toast.success(
         suspend
-          ? `${app.name} has been suspended and taken offline.`
-          : `${app.name}'s access has been restored.`
+          ? `${resolvedName} has been suspended and taken offline.${emailInfo}`
+          : `${resolvedName}'s access has been restored.${emailInfo}`
       );
     } catch (error: any) {
       console.error('Error toggling astrologer suspension:', error);
       toast.error(error?.message || 'Failed to update suspension status');
     } finally {
       setSuspendBusy(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm || deleteConfirm.ids.length === 0) return;
+    const idsToDelete = deleteConfirm.ids;
+    setDeleteBusy(true);
+    try {
+      const res = await fetch('/api/admin/applications/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: idsToDelete }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Failed to delete application(s)');
+      }
+
+      const idSet = new Set(idsToDelete);
+      setApplications((prev) => prev.filter((a) => !idSet.has(a.id)));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        idsToDelete.forEach((id) => next.delete(id));
+        return next;
+      });
+      if (selectedApp && idSet.has(selectedApp.id)) {
+        setSelectedApp(null);
+      }
+      setDeleteConfirm(null);
+      toast.success(
+        idsToDelete.length === 1
+          ? `Deleted application (${deleteConfirm.label}).`
+          : `Deleted ${idsToDelete.length} selected applications.`
+      );
+    } catch (error: any) {
+      console.error('Error deleting applications:', error);
+      toast.error(error?.message || 'Failed to delete application(s)');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -468,7 +546,7 @@ export default function AdminAstrologerApplicationsTable() {
   return (
     <div className="glass-card-light dark:glass-card rounded-2xl border border-border overflow-hidden relative">
       <div className="p-4 border-b border-border flex flex-wrap items-center gap-2.5">
-        <h2 className="text-base font-bold text-foreground flex-1 min-w-[180px]">Astrologer Onboarding Requests</h2>
+        <h2 className="text-base font-bold text-foreground flex-1 min-w-[180px]">Direct Applications (Website &amp; Mobile App)</h2>
         <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20">
           <AlertTriangle size={13} className="text-amber-400" />
           <span className="text-xs font-semibold text-amber-400">
@@ -533,9 +611,68 @@ export default function AdminAstrologerApplicationsTable() {
       </div>
 
       <div className="overflow-x-auto">
+        {selectedIds.size > 0 && (
+          <div className="px-4 py-2.5 bg-red-500/10 border-b border-red-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-3">
+              <span className="font-bold text-red-400">
+                {selectedIds.size} application{selectedIds.size > 1 ? 's' : ''} selected
+              </span>
+              {filtered.length > paginatedApplications.length && selectedIds.size < filtered.length && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set(filtered.map((a) => a.id)))}
+                  className="underline font-semibold text-primary hover:opacity-80"
+                >
+                  Select all {filtered.length} filtered
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="text-muted-foreground hover:text-foreground font-medium"
+              >
+                Clear selection
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setDeleteConfirm({
+                  ids: Array.from(selectedIds),
+                  label: `${selectedIds.size} selected application${selectedIds.size > 1 ? 's' : ''}`,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors shadow-xs"
+            >
+              <Trash2 size={13} /> Delete Selected ({selectedIds.size})
+            </button>
+          </div>
+        )}
         <table className="w-full table-auto text-xs">
           <thead>
             <tr className="border-b border-border bg-muted/30">
+              <th className="px-2.5 py-2.5 w-9 text-center">
+                <input
+                  type="checkbox"
+                  checked={
+                    paginatedApplications.length > 0 &&
+                    paginatedApplications.every((a) => selectedIds.has(a.id))
+                  }
+                  onChange={() => {
+                    const pageIds = paginatedApplications.map((a) => a.id);
+                    const allChecked =
+                      pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      if (allChecked) pageIds.forEach((id) => next.delete(id));
+                      else pageIds.forEach((id) => next.add(id));
+                      return next;
+                    });
+                  }}
+                  aria-label="Select all applications on page"
+                  className="w-3.5 h-3.5 rounded border-border accent-red-600 cursor-pointer"
+                />
+              </th>
               {[
                 { label: 'Token / ID', cls: 'w-[74px]' },
                 { label: 'Candidate', cls: '' },
@@ -559,13 +696,13 @@ export default function AdminAstrologerApplicationsTable() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">
+                <td colSpan={10} className="px-4 py-8 text-center text-muted-foreground">
                   Loading applications...
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-muted-foreground">
+                <td colSpan={10} className="px-4 py-8 text-center text-muted-foreground">
                   No astrologer applications found.
                 </td>
               </tr>
@@ -600,9 +737,29 @@ export default function AdminAstrologerApplicationsTable() {
                     animate={{ opacity: 1 }}
                     transition={{ delay: i * 0.02 }}
                     className={`border-b border-border/50 hover:bg-muted/30 transition-colors group ${
-                      isPending ? 'bg-amber-500/5' : ''
+                      selectedIds.has(ast.id)
+                        ? 'bg-red-500/10'
+                        : isPending
+                        ? 'bg-amber-500/5'
+                        : ''
                     }`}
                   >
+                    <td className="px-2.5 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(ast.id)}
+                        onChange={() => {
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(ast.id)) next.delete(ast.id);
+                            else next.add(ast.id);
+                            return next;
+                          });
+                        }}
+                        aria-label={`Select ${ast.name}`}
+                        className="w-3.5 h-3.5 rounded border-border accent-red-600 cursor-pointer"
+                      />
+                    </td>
                     <td className="px-2.5 py-3 font-mono font-semibold text-foreground whitespace-nowrap">
                       #{ast.tokenNumber || ast.id.slice(-5)}
                     </td>
@@ -727,6 +884,19 @@ export default function AdminAstrologerApplicationsTable() {
                             <ShieldCheck size={11} /> Restore
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({
+                              ids: [ast.id],
+                              label: ast.name || `#${ast.tokenNumber || ast.id.slice(-5)}`,
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/25 transition-all inline-flex items-center gap-1 text-[11px] font-bold whitespace-nowrap"
+                          title="Delete Application"
+                        >
+                          <Trash2 size={11} /> Delete
+                        </button>
                       </div>
                     </td>
                   </motion.tr>
@@ -1414,6 +1584,30 @@ export default function AdminAstrologerApplicationsTable() {
             : 'Restoring this astrologer will lift the suspension and re-enable their approved panel account.'
         }
         confirmText={suspendConfirm?.suspend ? 'Yes, Suspend' : 'Restore Access'}
+        cancelText="Cancel"
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(deleteConfirm)}
+        onClose={() => { if (!deleteBusy) setDeleteConfirm(null); }}
+        onConfirm={handleConfirmDelete}
+        confirmLoading={deleteBusy}
+        variant="danger"
+        title={
+          deleteConfirm && deleteConfirm.ids.length > 1
+            ? `Delete ${deleteConfirm.ids.length} Selected Applications?`
+            : `Delete Application (${deleteConfirm?.label || ''})?`
+        }
+        description={
+          deleteConfirm && deleteConfirm.ids.length > 1
+            ? `Are you sure you want to permanently delete ${deleteConfirm.ids.length} selected applications? This will remove them from both Admin Onboarding Requests and the AI Agent Dashboard.`
+            : `Are you sure you want to permanently delete the application for ${deleteConfirm?.label || 'this applicant'}? This action cannot be undone.`
+        }
+        confirmText={
+          deleteConfirm && deleteConfirm.ids.length > 1
+            ? `Yes, Delete (${deleteConfirm.ids.length})`
+            : 'Yes, Delete'
+        }
         cancelText="Cancel"
       />
     </div>

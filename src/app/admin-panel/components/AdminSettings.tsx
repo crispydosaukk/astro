@@ -31,6 +31,7 @@ import {
   Flame,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function AdminSettings() {
   const [activeTab, setActiveTab] = useState<'pricing' | 'keys'>('pricing');
@@ -83,6 +84,16 @@ export default function AdminSettings() {
       };
       await updateSettings(cleanedSettings);
       setSettings(cleanedSettings);
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Settings & Configuration',
+        category: 'settings',
+        action: 'SETTINGS_UPDATED',
+        entity: 'Platform Global & Razorpay Settings',
+        entityId: 'global',
+        details: 'Admin saved platform dynamic configuration & Razorpay settings.',
+        severity: 'warning',
+      });
       toast.success('Dynamic pricing & platform settings saved successfully!');
     } catch (error) {
       toast.error('Failed to update settings. Please check console.');

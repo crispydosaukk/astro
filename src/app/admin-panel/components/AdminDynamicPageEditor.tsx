@@ -38,6 +38,7 @@ import {
   saveDynamicPageContent,
   deleteDynamicPageContent,
 } from '@/lib/dynamicContent';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function AdminDynamicPageEditor() {
   const [items, setItems] = useState<DynamicPageItem[]>([]);
@@ -175,6 +176,18 @@ export default function AdminDynamicPageEditor() {
 
       const savedId = await saveDynamicPageContent(savedPayload);
 
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Dynamic Page Editor',
+        category: 'content',
+        action: editingId ? 'DYNAMIC_PAGE_UPDATED' : 'DYNAMIC_PAGE_PUBLISHED',
+        entity: `Page: ${targetPageObj?.title || selectedPageId} (${title.trim() || selectedPlacement})`,
+        entityId: savedId || editingId || selectedPageId,
+        newValue: `${status} / ${selectedPlacement}`,
+        details: `${editingId ? 'Updated' : 'Published'} dynamic content block on page "${targetPageObj?.title || selectedPageId}" in section "${selectedPlacement}".`,
+        severity: 'info',
+      });
+
       setStatusMessage({
         type: 'success',
         text: editingId
@@ -222,6 +235,16 @@ export default function AdminDynamicPageEditor() {
     const id = itemToDelete;
     try {
       await deleteDynamicPageContent(id);
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Dynamic Page Editor',
+        category: 'deletion',
+        action: 'DYNAMIC_PAGE_DELETED',
+        entity: `Dynamic Page Block`,
+        entityId: id,
+        details: `Deleted dynamic page content block (${id}).`,
+        severity: 'warning',
+      });
       if (editingId === id) {
         resetComposer();
       }

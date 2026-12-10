@@ -131,14 +131,14 @@ export default function CookiePolicyPage() {
             <p className="flex flex-wrap gap-4 pt-1">
               <span>
                 Privacy:{' '}
-                <a href="mailto:astroparihar06@gmail.com" className="text-[#713B32] underline">
-                  astroparihar06@gmail.com
+                <a href="mailto:admin@astroparihar.com" className="text-[#713B32] underline">
+                  admin@astroparihar.com
                 </a>
               </span>
               <span>
                 Support:{' '}
-                <a href="mailto:astroparihar06@gmail.com" className="text-[#713B32] underline">
-                  astroparihar06@gmail.com
+                <a href="mailto:admin@astroparihar.com" className="text-[#713B32] underline">
+                  admin@astroparihar.com
                 </a>
               </span>
             </p>

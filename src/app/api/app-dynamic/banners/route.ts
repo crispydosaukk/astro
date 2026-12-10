@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import { DEFAULT_APP_BANNERS, AppBanner } from '@/lib/appDynamicContent';
 import { NO_CACHE_CORS_HEADERS, stripUndefinedDeep } from '@/lib/noCacheHeaders';
 
@@ -63,6 +64,18 @@ export async function POST(request: NextRequest) {
       .collection(COLLECTION_NAME)
       .doc(BANNERS_DOC_ID)
       .set({ banners: cleanBanners, updatedAt }, { merge: true });
+
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'Banners & Promos',
+      category: 'content',
+      action: 'APP_BANNERS_UPDATED',
+      entity: 'Home Banners & Promos',
+      entityId: 'app_banners',
+      newValue: `${cleanBanners.length} banner(s)`,
+      details: `Saved ${cleanBanners.length} App home banner(s).`,
+    });
 
     return NextResponse.json(
       { success: true, message: 'Banners updated successfully', banners: cleanBanners, updatedAt },

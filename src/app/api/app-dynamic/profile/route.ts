@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import {
   DEFAULT_APP_PROFILE_CONFIG,
   PROFILE_CONFIG_DOC_ID,
@@ -65,6 +66,18 @@ export async function POST(request: NextRequest) {
         },
         { merge: true }
       );
+
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'App Profile Menu',
+      category: 'content',
+      action: 'APP_PROFILE_MENU_UPDATED',
+      entity: 'App Profile & Menus Config',
+      entityId: 'profile_config',
+      newValue: `${merged.sections.length} section(s)`,
+      details: `Saved App Profile Menu configuration (${merged.sections.length} sections).`,
+    });
 
     return NextResponse.json(
       {

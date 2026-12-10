@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import {
   DEFAULT_REMEDIES_CATALOG,
   mergeRemediesCatalog,
@@ -180,6 +181,18 @@ export async function POST(req: NextRequest) {
         },
         { merge: true }
       );
+
+    await recordServerAudit({
+      req,
+      source: 'App Dynamic CMS',
+      module: 'Remedies Catalog',
+      category: 'content',
+      action: reset ? 'REMEDIES_CATALOG_RESET' : 'REMEDIES_CATALOG_UPDATED',
+      entity: 'Vedic Remedies Catalog',
+      entityId: 'remedies_catalog',
+      newValue: reset ? 'Reset to defaults' : 'Updated catalog',
+      details: reset ? 'Reset Remedies Catalog to default items.' : 'Updated App & Web Remedies Catalog.',
+    });
 
     return NextResponse.json(
       {

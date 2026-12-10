@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import {
   DEFAULT_SUPPORT_LEGAL_CONTENT,
   SUPPORT_LEGAL_DOC_ID,
@@ -86,6 +87,18 @@ export async function POST(request: NextRequest) {
         },
         { merge: true }
       );
+
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'FAQs & Legal',
+      category: 'content',
+      action: 'APP_SUPPORT_LEGAL_UPDATED',
+      entity: 'FAQs, Support & Legal Content',
+      entityId: 'support_legal',
+      newValue: 'Published live',
+      details: 'Updated FAQs, Support & Legal content in App Dynamic CMS.',
+    });
 
     return NextResponse.json(
       {

@@ -58,7 +58,7 @@ export default function DeleteAccountPage() {
     } catch (err: any) {
       setStatusMessage({
         type: 'error',
-        text: 'Network error. Please try again or email astroparihar06@gmail.com directly.',
+        text: 'Network error. Please try again or email admin@astroparihar.com directly.',
       });
     } finally {
       setLoading(false);
@@ -241,8 +241,8 @@ export default function DeleteAccountPage() {
 
           <p className="text-xs text-[#8C7A6B] text-center mt-6">
             Need manual assistance? Email our Data Privacy Officer at{' '}
-            <a href="mailto:astroparihar06@gmail.com" className="text-[#713B32] underline font-semibold">
-              astroparihar06@gmail.com
+            <a href="mailto:admin@astroparihar.com" className="text-[#713B32] underline font-semibold">
+              admin@astroparihar.com
             </a>
           </p>
         </div>

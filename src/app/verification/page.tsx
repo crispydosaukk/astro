@@ -6,6 +6,7 @@ import {
   BadgeCheck, Award, CheckCircle2, X, Check, Printer, Sparkles 
 } from 'lucide-react';
 import { updateCandidateStatus } from '@/lib/firebase/candidateService';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 interface VerificationRecord {
   id: string;
@@ -99,6 +100,18 @@ export default function VerificationPage() {
     } catch (e) {
       console.warn('Firestore sync note:', e);
     }
+    logAuditEvent({
+      source: 'Enrolment & Probation',
+      module: 'Verification & Badges',
+      category: 'review',
+      action: 'CREDENTIAL_VERIFIED',
+      entity: `Astrologer: ${record.candidate}`,
+      entityId: record.id,
+      previousValue: record.status,
+      newValue: `verified (${newVerId})`,
+      details: `Issued verification badge ${newVerId} to ${record.candidate}. Notes: ${verificationNotes || 'None'}`,
+      severity: 'info',
+    });
   };
 
   const handleRejectRecord = async (record: VerificationRecord) => {
@@ -108,6 +121,19 @@ export default function VerificationPage() {
       reviewedBy: 'Super Admin',
       notes: 'Probation benchmarks not met.',
     };
+
+    logAuditEvent({
+      source: 'Enrolment & Probation',
+      module: 'Verification & Badges',
+      category: 'review',
+      action: 'CREDENTIAL_REJECTED',
+      entity: `Astrologer: ${record.candidate}`,
+      entityId: record.id,
+      previousValue: record.status,
+      newValue: 'rejected',
+      details: `Rejected verification for ${record.candidate} (Probation benchmarks not met).`,
+      severity: 'warning',
+    });
 
     setRecords(prev => prev.map(r => r.id === record.id ? updatedRecord : r));
     setReviewModalRecord(null);

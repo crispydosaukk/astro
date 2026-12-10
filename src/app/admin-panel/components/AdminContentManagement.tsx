@@ -25,6 +25,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 const contentTabs = [
   { id: 'tab-hero', label: 'Hero Section', icon: LayoutTemplate },
@@ -61,6 +62,17 @@ export default function AdminContentManagement() {
     setMessage(null);
     try {
       await updateHomepageContent(content);
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Homepage & Remedy CMS',
+        category: 'content',
+        action: 'CMS_HOMEPAGE_UPDATED',
+        entity: 'Website & App Homepage CMS',
+        entityId: activeTab,
+        newValue: activeTab,
+        details: `Updated CMS section (${activeTab}) in Admin Content Management.`,
+        severity: 'info',
+      });
       setMessage({ type: 'success', text: 'Content updated successfully!' });
       setTimeout(() => setMessage(null), 3000);
     } catch (error) {

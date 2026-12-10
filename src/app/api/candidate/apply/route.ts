@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase/config';
 import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { sendSmtpEmail } from '@/lib/emailSender';
+import { classifyApplicationOrigin } from '@/lib/applicationChannel';
 
 export const dynamic = 'force-dynamic';
 
@@ -113,12 +114,20 @@ export async function POST(req: NextRequest) {
     // Check if candidate already exists in Firestore to retain existing campaign details
     let resolvedSource = source || normalizedSubmittedFrom;
     let resolvedCampaignName = campaignName || campaign || '';
+    let existingHadAiOrigin = false;
 
     if (effectiveId && db) {
       try {
         const existingCandSnap = await getDoc(doc(db, 'candidates', effectiveId));
         if (existingCandSnap.exists()) {
           const existingData = existingCandSnap.data();
+          if (
+            existingData.applicationChannel === 'ai_agent' ||
+            Boolean(existingData.discoveredDate) ||
+            Boolean(existingData.campaignName || existingData.campaign)
+          ) {
+            existingHadAiOrigin = true;
+          }
           if (!resolvedSource && existingData.source) {
             resolvedSource = existingData.source;
           }
@@ -130,6 +139,19 @@ export async function POST(req: NextRequest) {
         console.warn('Could not read existing candidate doc for campaign preservation:', err);
       }
     }
+
+    const detectedOrigin = existingHadAiOrigin
+      ? 'ai_agent'
+      : classifyApplicationOrigin({
+          platform: normalizedPlatform,
+          submittedFrom: normalizedSubmittedFrom,
+          source: resolvedSource,
+          campaignName: resolvedCampaignName,
+          referenceId,
+          submittedAt: body.submittedAt,
+          directSubmission: body.directSubmission ?? !resolvedCampaignName,
+        });
+    const isDirectSubmission = detectedOrigin === 'direct_app' || detectedOrigin === 'direct_web';
 
     // Dynamic Weighted Composite Score Calculation
     const totalWeight = (Number(theoryWeight) || 35) + (Number(chartCaseWeight) || 25) + (Number(aiInterviewWeight) || 40);
@@ -209,6 +231,8 @@ export async function POST(req: NextRequest) {
       source: resolvedSource || normalizedSubmittedFrom,
       platform: normalizedPlatform,
       submittedFrom: normalizedSubmittedFrom,
+      applicationChannel: detectedOrigin,
+      directSubmission: isDirectSubmission,
       referenceId: referenceId || '',
       campaignName: resolvedCampaignName || '',
       campaign: resolvedCampaignName || '',
@@ -390,6 +414,8 @@ export async function POST(req: NextRequest) {
             source: resolvedSource || normalizedSubmittedFrom,
             platform: normalizedPlatform,
             submittedFrom: normalizedSubmittedFrom,
+            applicationChannel: detectedOrigin,
+            directSubmission: isDirectSubmission,
             referenceId: referenceId || '',
             createdAt: new Date().toISOString(),
             appliedAt: new Date().toISOString(),

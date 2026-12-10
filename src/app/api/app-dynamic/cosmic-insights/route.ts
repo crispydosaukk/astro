@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import { DEFAULT_COSMIC_INSIGHTS, CosmicInsightCard } from '@/lib/appDynamicContent';
 import { NO_CACHE_CORS_HEADERS, stripUndefinedDeep } from '@/lib/noCacheHeaders';
 
@@ -63,6 +64,18 @@ export async function POST(request: NextRequest) {
       .collection(COLLECTION_NAME)
       .doc(INSIGHTS_DOC_ID)
       .set({ insights: cleanInsights, updatedAt }, { merge: true });
+
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'Cosmic Insights',
+      category: 'content',
+      action: 'APP_COSMIC_INSIGHTS_UPDATED',
+      entity: 'Cosmic Insights Carousel',
+      entityId: 'cosmic_insights',
+      newValue: `${cleanInsights.length} insight card(s)`,
+      details: `Saved ${cleanInsights.length} cosmic insight card(s) in App Dynamic CMS.`,
+    });
 
     return NextResponse.json(
       { success: true, message: 'Cosmic insights updated successfully', insights: cleanInsights, updatedAt },

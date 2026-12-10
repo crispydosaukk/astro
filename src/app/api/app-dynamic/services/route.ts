@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import {
   DEFAULT_SERVICE_CATEGORIES,
   DEFAULT_APP_SERVICES,
@@ -77,6 +78,17 @@ export async function POST(request: NextRequest) {
     }
 
     const updatedCategories = await readCategoriesFromAdmin();
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'App Services',
+      category: 'content',
+      action: 'APP_SERVICES_UPDATED',
+      entity: 'Mobile App Services & Categories',
+      entityId: 'app_services',
+      newValue: `${updatedCategories.length} categories`,
+      details: 'Updated App Dynamic services and remedy categories.',
+    });
     return NextResponse.json(
       {
         success: true,

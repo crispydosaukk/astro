@@ -4,6 +4,7 @@ import {
   updateAIPromptSettings,
   AIPromptSettingsData,
 } from '@/lib/aiPromptSettings';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export async function GET() {
   try {
@@ -26,6 +27,17 @@ export async function POST(req: Request) {
     }
 
     await updateAIPromptSettings(body);
+    await recordServerAudit({
+      req,
+      source: 'Admin Panel',
+      module: 'AI Prompts',
+      category: 'ai_agent',
+      action: 'AI_PROMPTS_UPDATED',
+      entity: 'AI System Prompts & Directives',
+      entityId: 'ai_prompt_settings',
+      newValue: `${Object.keys(body.prompts || {}).length} prompt templates`,
+      details: 'Updated AI system prompts, tone directives, and generation configuration.',
+    });
     return NextResponse.json({
       success: true,
       message: 'AI Prompts and directives saved successfully',

@@ -9,6 +9,7 @@ import {
 } from '@/lib/aiAstrologerData';
 import { getPricingSettings } from '@/lib/settings';
 import { normalizeVoiceGenderAndId } from '@/lib/neuralVoiceEngine';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export async function GET(req: Request) {
   try {
@@ -222,6 +223,17 @@ export async function POST(req: Request) {
         },
         { merge: true }
       );
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'AI Astrologers',
+        category: 'status',
+        action: isActive ? 'AI_ASTROLOGER_ACTIVATED' : 'AI_ASTROLOGER_DEACTIVATED',
+        entity: `AI Astrologer: ${astrologerId}`,
+        entityId: String(astrologerId),
+        newValue: isActive ? 'Active' : 'Inactive',
+        details: `Toggled AI Astrologer active status to ${!!isActive}.`,
+      });
       return NextResponse.json({ success: true, astrologerId, isActive: !!isActive });
     }
 
@@ -274,6 +286,17 @@ export async function POST(req: Request) {
       };
 
       await docRef.set(payload, { merge: true });
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'AI Astrologers',
+        category: 'ai_agent',
+        action: astrologer.id ? 'AI_ASTROLOGER_UPDATED' : 'AI_ASTROLOGER_CREATED',
+        entity: `AI Astrologer: ${payload.name}`,
+        entityId: id,
+        newValue: `${payload.voiceGender} (${payload.voiceId}) · ${payload.availability}`,
+        details: `Saved AI astrologer configuration for "${payload.name}".`,
+      });
       return NextResponse.json({ success: true, astrologer: payload });
     }
 
@@ -296,12 +319,36 @@ export async function POST(req: Request) {
     if (action === 'delete_astrologer' && (astrologer?.id || astrologerId)) {
       const targetId = astrologer?.id || astrologerId;
       await adminDb.collection('ai_astrologers').doc(targetId).delete();
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'AI Astrologers',
+        category: 'deletion',
+        action: 'AI_ASTROLOGER_DELETED',
+        entity: `AI Astrologer: ${astrologer?.name || targetId}`,
+        entityId: String(targetId),
+        newValue: 'DELETED',
+        severity: 'critical',
+        details: `Deleted AI Astrologer "${targetId}".`,
+      });
       return NextResponse.json({ success: true, deletedId: targetId });
     }
 
     // Delete Discipline
     if (action === 'delete_discipline' && discipline?.id) {
       await adminDb.collection('ai_disciplines').doc(discipline.id).delete();
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'AI Astrologers',
+        category: 'deletion',
+        action: 'AI_DISCIPLINE_DELETED',
+        entity: `AI Discipline: ${discipline.id}`,
+        entityId: String(discipline.id),
+        newValue: 'DELETED',
+        severity: 'critical',
+        details: `Deleted AI Discipline "${discipline.id}".`,
+      });
       return NextResponse.json({ success: true, deletedId: discipline.id });
     }
 

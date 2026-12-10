@@ -12,6 +12,9 @@ import {
   getDoc
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { isAiAgentCandidateRecord, isDirectApplicationRecord } from '@/lib/applicationChannel';
+
+export type CandidateScope = 'ai_only' | 'direct_only' | 'all';
 
 export interface CandidateHistoryItem {
   stage: string;
@@ -286,17 +289,28 @@ export const initialCandidatesData: Candidate[] = [];
 
 const CANDIDATES_COLLECTION = 'candidates';
 
+function filterByScope(list: Candidate[], scope: CandidateScope): Candidate[] {
+  if (scope === 'all') return list;
+  if (scope === 'direct_only') return list.filter((c) => isDirectApplicationRecord(c));
+  return list.filter((c) => isAiAgentCandidateRecord(c));
+}
+
 /**
- * Fetch all candidates from Firestore
+ * Fetch candidates from Firestore (defaults to AI Agent Pipeline candidates only,
+ * keeping Direct Website & Mobile App applications isolated to the Admin Dashboard).
  */
-export async function getCandidatesFromFirestore(): Promise<Candidate[]> {
+export async function getCandidatesFromFirestore(options?: {
+  scope?: CandidateScope;
+}): Promise<Candidate[]> {
+  const scope: CandidateScope = options?.scope || 'ai_only';
   try {
     const colRef = collection(db, CANDIDATES_COLLECTION);
     const snap = await getDocs(colRef);
     if (snap.empty) {
       return [];
     }
-    return snap.docs.map(d => ({ id: d.id, ...d.data() } as Candidate));
+    const all = snap.docs.map(d => ({ id: d.id, ...d.data() } as Candidate));
+    return filterByScope(all, scope);
   } catch (error) {
     console.error('Error fetching candidates from Firestore:', error);
     return [];
@@ -304,12 +318,14 @@ export async function getCandidatesFromFirestore(): Promise<Candidate[]> {
 }
 
 /**
- * Subscribe to real-time candidate updates in Firestore
+ * Subscribe to real-time candidate updates in Firestore (defaults to AI Agent Pipeline only).
  */
 export function subscribeToCandidates(
   onData: (candidates: Candidate[]) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  options?: { scope?: CandidateScope }
 ) {
+  const scope: CandidateScope = options?.scope || 'ai_only';
   const colRef = collection(db, CANDIDATES_COLLECTION);
   return onSnapshot(
     colRef,
@@ -318,7 +334,7 @@ export function subscribeToCandidates(
         id: doc.id,
         ...doc.data()
       } as Candidate));
-      onData(candidates);
+      onData(filterByScope(candidates, scope));
     },
     (err) => {
       console.warn('Realtime subscription error (may be using offline/fallback):', err);

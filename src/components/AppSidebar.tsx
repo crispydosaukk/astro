@@ -24,7 +24,9 @@ import { Home,
   ClipboardList,
   Bot,
   Smartphone,
-  IndianRupee } from 'lucide-react';
+  IndianRupee,
+  ScrollText,
+  Timer } from 'lucide-react';
 import AppLogo from '@/components/ui/AppLogo';
 import { useUserData } from '@/lib/useUserData';
 import { auth } from '@/lib/firebase/config';
@@ -109,13 +111,15 @@ const sidebarGroups: SidebarGroup[] = [
       { icon: IndianRupee, label: 'Astrologer Earnings', href: '/admin-panel/astrologer-earnings', badge: 'Live' },
       {
         icon: ClipboardList,
-        label: 'Applications',
+        label: 'Direct Applications',
         href: '/admin-panel/applications',
         badge: null,
       },
+      { icon: Timer, label: 'Probation Tracker', href: '/admin-panel/probation', badge: 'Days' },
       { icon: Calendar, label: 'Appointments', href: '/admin-panel/appointments', badge: null },
       { icon: CreditCard, label: 'Payments', href: '/admin-panel/payments', badge: null },
       { icon: Bot, label: 'AI Prompts', href: '/admin-panel/prompts', badge: 'AI' },
+      { icon: ScrollText, label: 'Audit Logs', href: '/admin-panel/audit-logs', badge: 'Live' },
       { icon: Sparkles, label: 'Settings', href: '/admin-panel/settings', badge: null },
     ],
   },

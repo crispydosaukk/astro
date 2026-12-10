@@ -28,6 +28,7 @@ import { db } from '@/lib/firebase/config';
 import { collection, collectionGroup, getDocs, doc, updateDoc, query } from 'firebase/firestore';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { toast } from 'sonner';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 const statusBadgeStyles: Record<string, string> = {
   success: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30',
@@ -305,6 +306,18 @@ export default function AdminPaymentsTable() {
         await updateDoc(txDocRef, {
           status: 'refunded',
           refundedAt: new Date().toISOString(),
+        });
+        logAuditEvent({
+          source: 'Admin Panel',
+          module: 'Payments & Refunds',
+          category: 'payment',
+          action: 'PAYMENT_REFUNDED',
+          entity: `Transaction: ${txn.id}`,
+          entityId: txn.id,
+          previousValue: txn.status || 'completed',
+          newValue: 'refunded',
+          details: `Processed refund for user ${txn.userId} (₹${txn.amount || 0}).`,
+          severity: 'warning',
         });
         toast.success(`Transaction ${txn.id.slice(0, 8)}... marked as Refunded.`);
         setSelectedTxn(null);

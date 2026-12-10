@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 import { DEFAULT_ONBOARDING_SLIDES, AppOnboardingSlide } from '@/lib/appDynamicContent';
 import { NO_CACHE_CORS_HEADERS, stripUndefinedDeep } from '@/lib/noCacheHeaders';
 
@@ -63,6 +64,18 @@ export async function POST(request: NextRequest) {
       .collection(COLLECTION_NAME)
       .doc(DOC_ID)
       .set({ slides: cleanSlides, updatedAt }, { merge: true });
+
+    await recordServerAudit({
+      req: request,
+      source: 'App Dynamic CMS',
+      module: 'Onboarding Slides',
+      category: 'content',
+      action: 'APP_ONBOARDING_UPDATED',
+      entity: 'App Onboarding Slides',
+      entityId: 'app_onboarding',
+      newValue: `${cleanSlides.length} slide(s)`,
+      details: `Updated ${cleanSlides.length} onboarding slide(s) in App Dynamic CMS.`,
+    });
 
     return NextResponse.json(
       { success: true, message: 'Onboarding slides updated successfully', slides: cleanSlides, updatedAt },

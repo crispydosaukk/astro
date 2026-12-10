@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { sendSmtpEmail } from '@/lib/emailSender';
 import { sendMsg91Sms, normalizePhoneNumber } from '@/lib/smsSender';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,7 +67,7 @@ function buildApprovedEmail(params: {
     '3. Your account is onboarded with Offline status by default.',
     '4. Inside your Astrologer Dashboard, toggle your availability switch from Offline to Online whenever you are ready to accept calls, chats, and consultations.',
     '',
-    'If you need any assistance with your account or onboarding, reply to this email or write to support@astroparihar.com.',
+    'If you need any assistance with your account or onboarding, reply to this email or write to admin@astroparihar.com.',
     '',
     'Warm regards,',
     'Team AstroParihar',
@@ -110,7 +111,7 @@ function buildApprovedEmail(params: {
       </div>
 
       <p style="margin: 16px 0 0; font-size: 13px; color: #57534e;">
-        Need help? Contact us anytime at <a href="mailto:support@astroparihar.com" style="color: #9a3412;">support@astroparihar.com</a>.
+        Need help? Contact us anytime at <a href="mailto:admin@astroparihar.com" style="color: #9a3412;">admin@astroparihar.com</a>.
       </p>
       <p style="margin: 18px 0 0; font-size: 14px;">
         Warm regards,<br/>
@@ -142,7 +143,7 @@ function buildRejectedEmail(params: {
     'Next Steps & How to Re-apply:',
     '1. Verify that your KYC documents (Aadhaar / PAN), profile photo, and practice/qualification certificates are clear and complete.',
     `2. You may check your application status anytime on https://astroparihar.com/astrologer/login using your submitted mobile number (${displayPhone}).`,
-    '3. You are welcome to submit an updated application with complete credentials at https://astroparihar.com/astrologer/register or write to support@astroparihar.com for clarification.',
+    '3. You are welcome to submit an updated application with complete credentials at https://astroparihar.com/astrologer/register or write to admin@astroparihar.com for clarification.',
     '',
     'Warm regards,',
     'Team AstroParihar',
@@ -172,7 +173,7 @@ function buildRejectedEmail(params: {
             <a href="https://astroparihar.com/astrologer/login" style="color: #9a3412;">astroparihar.com/astrologer/login</a>.
           </li>
           <li>
-            You may re-apply with updated details at <a href="https://astroparihar.com/astrologer/register" style="color: #9a3412;">astroparihar.com/astrologer/register</a> or contact <a href="mailto:support@astroparihar.com" style="color: #9a3412;">support@astroparihar.com</a>.
+            You may re-apply with updated details at <a href="https://astroparihar.com/astrologer/register" style="color: #9a3412;">astroparihar.com/astrologer/register</a> or contact <a href="mailto:admin@astroparihar.com" style="color: #9a3412;">admin@astroparihar.com</a>.
           </li>
         </ul>
       </div>
@@ -197,7 +198,7 @@ function buildSmsText(params: {
   if (status === 'approved') {
     return `Namaste ${name} Ji, your AstroParihar Astrologer application is APPROVED! Login on the AstroParihar App or https://astroparihar.com/astrologer/login with your phone number ${displayPhone} via OTP and switch Online in your dashboard to start consultations.`;
   }
-  return `Namaste ${name} Ji, thank you for applying to AstroParihar. Your application could not be approved at this stage. Please verify your KYC/credentials and sign in with ${displayPhone} or contact support@astroparihar.com for assistance.`;
+  return `Namaste ${name} Ji, thank you for applying to AstroParihar. Your application could not be approved at this stage. Please verify your KYC/credentials and sign in with ${displayPhone} or contact admin@astroparihar.com for assistance.`;
 }
 
 export async function POST(req: Request) {
@@ -235,39 +236,133 @@ export async function POST(req: Request) {
       console.warn('[Decision API] Could not read existing doc before update:', lookupErr);
     }
 
-    const applicantName = String(
-      body.name || astData.name || candData.name || 'Astrologer'
-    ).trim();
+    const isGenericName = (val: any): boolean => {
+      const s = String(val || '').trim().toLowerCase();
+      return !s || ['verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(s);
+    };
+    const pickRealName = (...vals: any[]): string => {
+      for (const v of vals) {
+        if (!isGenericName(v)) return String(v).trim();
+      }
+      for (const v of vals) {
+        if (String(v || '').trim()) return String(v).trim();
+      }
+      return 'Astrologer';
+    };
+
+    const applicantName = pickRealName(
+      astData.name,
+      candData.name,
+      candData.fullName,
+      candData.applicationData?.name,
+      candData.applicationData?.fullName,
+      body.name
+    );
     const applicantEmail = String(
-      body.email || astData.email || candData.email || ''
+      astData.email || candData.email || body.email || ''
     ).trim();
     const applicantPhone = String(
-      body.phone || astData.phone || candData.phone || ''
+      astData.phone || candData.phone || candData.whatsapp || body.phone || ''
     ).trim();
     const tokenNumber = String(
-      body.tokenNumber || astData.tokenNumber || candData.tokenNumber || ''
+      astData.tokenNumber || candData.tokenNumber || candData.referenceId || body.tokenNumber || ''
     ).trim();
 
     if (!notifyOnly) {
+      const alreadyFullTime = Boolean(astData.isFullTimeApproved || astData.status === 'full_time');
+      const probMonths = Math.max(1, Number(astData.probationMonths) || 3);
+      const probDaysTotal = Math.max(1, Number(astData.probationDaysTotal) || probMonths * 30);
+      const probStartedAt = String(astData.probationStartedAt || astData.approvedAt || nowIso);
+      const probStartMs = Date.parse(probStartedAt) || Date.now();
+      const probEndIso =
+        String(astData.probationEndDate || '').trim() ||
+        new Date(probStartMs + probDaysTotal * 86400000).toISOString();
+      const probTarget = Math.max(1, Number(astData.probationTarget) || 25);
+
       const astUpdate: Record<string, any> = {
-        status,
+        status: isApproved ? (alreadyFullTime ? 'full_time' : 'probation') : 'rejected',
         isVerified: isApproved,
+        isActive: isApproved,
+        isSuspended: false,
+        dashboardDisabled: !isApproved,
+        showOnWebsite: isApproved,
+        isPublished: isApproved,
         isOnline: false,
+        isFullTimeApproved: isApproved ? alreadyFullTime : false,
         onboardingStatus: isApproved ? 'completed' : 'rejected',
         applicationStatus: isApproved ? 'approved' : 'rejected',
         updatedAt: nowIso,
+        ...(isApproved
+          ? {
+              approvedAt: astData.approvedAt || nowIso,
+              probationStartedAt: probStartedAt,
+              probationMonths: probMonths,
+              probationDaysTotal: probDaysTotal,
+              probationEndDate: probEndIso,
+              probationTarget: probTarget,
+              probationAuditStatus: String(astData.probationAuditStatus || 'active'),
+              checkpointsCompleted: Number(astData.checkpointsCompleted) || 0,
+              checkpointsTotal: Number(astData.checkpointsTotal) || 3,
+              checkpointLogs: Array.isArray(astData.checkpointLogs) ? astData.checkpointLogs : [],
+            }
+          : {
+              rejectedAt: nowIso,
+            }),
       };
-      if (isApproved) {
-        astUpdate.approvedAt = nowIso;
-      } else {
-        astUpdate.rejectedAt = nowIso;
+      // Copy authoritative profile fields from candidate record so astrologers/{id} never lacks real identity details
+      if (isGenericName(astData.name) && !isGenericName(applicantName)) {
+        astUpdate.name = applicantName;
+      } else if (!astData.name && applicantName) {
+        astUpdate.name = applicantName;
+      }
+      if (!astData.email && applicantEmail) astUpdate.email = applicantEmail;
+      if (!astData.phone && applicantPhone) astUpdate.phone = applicantPhone;
+      if (!astData.whatsapp && (candData.whatsapp || applicantPhone)) {
+        astUpdate.whatsapp = candData.whatsapp || applicantPhone;
+      }
+      if (!astData.city && (candData.city || candData.location)) {
+        astUpdate.city = candData.city || candData.location;
+      }
+      if (!astData.skills && candData.specialisations) {
+        astUpdate.skills = Array.isArray(candData.specialisations)
+          ? candData.specialisations.join(', ')
+          : candData.specialisations;
+      }
+      if (!astData.specialisations && candData.specialisations) {
+        astUpdate.specialisations = candData.specialisations;
+      }
+      if (!astData.experience && candData.experience) astUpdate.experience = candData.experience;
+      if (!astData.experienceYears && candData.experienceYears) astUpdate.experienceYears = candData.experienceYears;
+      if (!astData.languages && candData.languages) astUpdate.languages = candData.languages;
+      if (!astData.bio && (candData.bio || candData.about)) astUpdate.bio = candData.bio || candData.about;
+      if (!astData.tokenNumber && tokenNumber) astUpdate.tokenNumber = tokenNumber;
+      if (!astData.platform && candData.platform) astUpdate.platform = candData.platform;
+      if (!astData.submittedFrom && candData.submittedFrom) astUpdate.submittedFrom = candData.submittedFrom;
+      if (!astData.source && candData.source) astUpdate.source = candData.source;
+      if (!astData.applicationChannel && candData.applicationChannel) {
+        astUpdate.applicationChannel = candData.applicationChannel;
+      }
+      if (!astData.referenceId && (candData.referenceId || tokenNumber)) {
+        astUpdate.referenceId = candData.referenceId || tokenNumber;
+      }
+      if (!astData.profileImageUrl && (candData.profileImageUrl || candData.photoURL || candData.avatar)) {
+        astUpdate.profileImageUrl = candData.profileImageUrl || candData.photoURL || candData.avatar;
       }
 
       const candUpdate: Record<string, any> = {
-        lifecycleStatus: isApproved ? 'approved' : 'rejected',
+        lifecycleStatus: isApproved ? (alreadyFullTime ? 'verified' : 'probation') : 'rejected',
         applicationStatus: isApproved ? 'Approved & Onboarded' : 'Rejected',
-        status,
+        status: isApproved ? (alreadyFullTime ? 'full_time' : 'probation') : 'rejected',
         isVerified: isApproved,
+        ...(isApproved
+          ? {
+              probationStartedAt: probStartedAt,
+              probationMonths: probMonths,
+              probationDaysTotal: probDaysTotal,
+              probationEndDate: probEndIso,
+              probationTarget: probTarget,
+            }
+          : {}),
         updatedAt: nowIso,
       };
 
@@ -402,6 +497,26 @@ export async function POST(req: Request) {
         );
       } catch {}
     }
+
+    await recordServerAudit({
+      req,
+      source: 'Admin Panel',
+      module: 'Applications',
+      category: notifyOnly ? 'outreach' : 'application',
+      action: notifyOnly
+        ? isApproved
+          ? 'APPLICATION_APPROVAL_NOTICE_SENT'
+          : 'APPLICATION_REJECTION_NOTICE_SENT'
+        : isApproved
+        ? 'APPLICATION_APPROVED'
+        : 'APPLICATION_REJECTED',
+      entity: `Applicant: ${applicantName}`,
+      entityId: id,
+      previousValue: String(astData.status || candData.lifecycleStatus || 'pending'),
+      newValue: notifyOnly ? String(astData.status || status) : status,
+      severity: isApproved ? 'info' : 'warning',
+      details: `${notifyOnly ? 'Resent notice' : isApproved ? 'Approved & onboarded astrologer' : 'Rejected onboarding application'} (${applicantPhone || applicantEmail || id}).`,
+    });
 
     return NextResponse.json({
       success: true,

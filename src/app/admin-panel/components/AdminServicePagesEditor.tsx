@@ -24,6 +24,7 @@ import {
 } from '@/lib/cms';
 import { Save, Loader2, Info } from 'lucide-react';
 import { toast } from 'sonner';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function AdminServicePagesEditor() {
   const [selectedService, setSelectedService] = useState('homa');
@@ -88,6 +89,17 @@ export default function AdminServicePagesEditor() {
         await updateServicePageContent('rudraksha', rudraksha);
 
       setMessage({ type: 'success', text: `Page content updated successfully!` });
+      logAuditEvent({
+        source: 'Admin Panel',
+        module: 'Service Detail Pages CMS',
+        category: 'content',
+        action: 'SERVICE_PAGE_UPDATED',
+        entity: `Service Page: ${selectedService}`,
+        entityId: selectedService,
+        newValue: selectedService,
+        details: `Updated remedy/service detail page content for "${selectedService}".`,
+        severity: 'info',
+      });
       setTimeout(() => setMessage(null), 3000);
     } catch (error) {
       setMessage({ type: 'error', text: 'Failed to save content. Please try again.' });

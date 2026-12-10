@@ -55,6 +55,7 @@ import AddCandidateModal from '@/components/candidates/AddCandidateModal';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import CandidateTableHeader, { ColumnVisibility, OutreachCounts } from './CandidateTableHeader';
 import MultiChannelOutreachModal from '@/components/candidates/MultiChannelOutreachModal';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 type SortKey = 'name' | 'rating' | 'discoveredDate' | 'lifecycleStatus';
 
@@ -386,6 +387,17 @@ export default function CandidateTable() {
       }
       return [newCandidate, ...prev];
     });
+    logAuditEvent({
+      source: 'AI Agent Dashboard',
+      module: 'Candidate Pipeline',
+      category: 'ai_agent',
+      action: 'CANDIDATE_ADDED',
+      entity: `Candidate: ${newCandidate.name}`,
+      entityId: newCandidate.id,
+      newValue: newCandidate.lifecycleStatus || 'discovered',
+      details: `Added/updated candidate ${newCandidate.name} (${newCandidate.specialisations?.join(', ') || 'General'}).`,
+      severity: 'info',
+    });
     showToast(
       `Candidate Added: ${newCandidate.name}`,
       `Successfully registered ${newCandidate.name} with ${newCandidate.specialisations.join(', ')}.`,
@@ -394,11 +406,24 @@ export default function CandidateTable() {
   };
 
   const handleDelete = async (id: string) => {
+    const target = candidates.find(c => c.id === id);
     try {
       await deleteCandidateFromFirestore(id);
     } catch (e) {
       console.warn('Local delete fallback:', e);
     }
+    logAuditEvent({
+      source: 'AI Agent Dashboard',
+      module: 'Candidate Pipeline',
+      category: 'deletion',
+      action: 'CANDIDATE_DELETED',
+      entity: `Candidate: ${target?.name || id}`,
+      entityId: id,
+      previousValue: target?.lifecycleStatus || 'active',
+      newValue: 'deleted',
+      details: `Deleted candidate ${target?.name || id} from AI Agent pipeline.`,
+      severity: 'warning',
+    });
     setCandidates(prev => prev.filter(c => c.id !== id));
     setSelectedRows(prev => prev.filter(r => r !== id));
     setActionMenuOpen(null);
@@ -406,12 +431,26 @@ export default function CandidateTable() {
   };
 
   const handleStatusChange = async (id: string, newLifecycle: string, newOutreach?: string) => {
+    const target = candidates.find(c => c.id === id);
+    const prevStage = target?.lifecycleStatus || 'unknown';
     try {
       await updateCandidateStatus(id, {
         lifecycleStatus: newLifecycle,
         ...(newOutreach ? { outreachStatus: newOutreach } : {})
       });
     } catch (_e) {}
+    logAuditEvent({
+      source: 'AI Agent Dashboard',
+      module: 'Candidate Pipeline',
+      category: 'status',
+      action: 'CANDIDATE_STATUS_UPDATED',
+      entity: `Candidate: ${target?.name || id}`,
+      entityId: id,
+      previousValue: prevStage,
+      newValue: newOutreach ? `${newLifecycle} (${newOutreach})` : newLifecycle,
+      details: `Updated candidate stage from "${prevStage}" to "${newLifecycle}"${newOutreach ? ` with outreach "${newOutreach}"` : ''}.`,
+      severity: 'info',
+    });
     setCandidates(prev => prev.map(c => c.id === id ? {
       ...c,
       lifecycleStatus: newLifecycle,
@@ -590,6 +629,16 @@ export default function CandidateTable() {
       setSyncStatus('Purging all candidate profiles...');
       const res = await deleteAllCandidatesFromFirestore();
       if (res.success) {
+        logAuditEvent({
+          source: 'AI Agent Dashboard',
+          module: 'Candidate Pipeline',
+          category: 'deletion',
+          action: 'CANDIDATES_BULK_PURGED',
+          entity: `Bulk Candidate Purge (${res.count} records)`,
+          entityId: 'bulk-purge',
+          details: `Purged ${res.count} candidate profiles from the AI Agent pipeline.`,
+          severity: 'critical',
+        });
         setCandidates([]);
         setSelectedRows([]);
         showToast('All candidates purged', `Removed ${res.count} profiles from the pipeline.`, 'info');

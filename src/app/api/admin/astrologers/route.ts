@@ -1,7 +1,151 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
+import { sendSmtpEmail } from '@/lib/emailSender';
+import { recordServerAudit } from '@/lib/serverAuditLogger';
+import { classifyApplicationOrigin, formatOriginLabel } from '@/lib/applicationChannel';
 
 export const dynamic = 'force-dynamic';
+
+const PLACEHOLDER_EMAIL_DOMAINS = ['@astroparihar.verified', '@jyotish.in', '@kundali.org'];
+
+function isRealEmail(email: any): boolean {
+  const trimmed = String(email || '').trim().toLowerCase();
+  if (!trimmed || !trimmed.includes('@')) return false;
+  return !PLACEHOLDER_EMAIL_DOMAINS.some((domain) => trimmed.endsWith(domain));
+}
+
+function escapeHtml(text: string): string {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function resolveCandidateByAstroIdOrPhone(
+  astrologerId: string,
+  existing: Record<string, any>
+): Promise<Record<string, any> | null> {
+  try {
+    const candSnap = await adminDb.collection('candidates').doc(astrologerId).get();
+    if (candSnap.exists) return candSnap.data() || null;
+    const astLast10 = String(existing.phone || existing.whatsapp || existing.mobile || '')
+      .replace(/\D/g, '')
+      .slice(-10);
+    if (astLast10.length >= 10) {
+      const allCands = await adminDb.collection('candidates').get();
+      const matched = allCands.docs.find((cd: any) => {
+        const p = String(cd.data()?.phone || cd.data()?.whatsapp || '').replace(/\D/g, '');
+        return p.endsWith(astLast10);
+      });
+      if (matched) return matched.data() || null;
+    }
+  } catch {}
+  return null;
+}
+
+async function sendSuspensionOrRestoreEmail(params: {
+  astrologerId: string;
+  name: string;
+  email: string;
+  actionType: 'suspended' | 'restored';
+  reason?: string;
+}): Promise<{ sent: boolean; recipient?: string }> {
+  const to = String(params.email || '').trim();
+  if (!isRealEmail(to)) return { sent: false };
+
+  const displayName = String(params.name || 'Astrologer').trim();
+  const isSuspended = params.actionType === 'suspended';
+  const subject = isSuspended
+    ? 'Important: Your AstroParihar Astrologer Account Has Been Suspended'
+    : 'Good News: Your AstroParihar Astrologer Account Has Been Restored';
+
+  const body = isSuspended
+    ? [
+        `Namaste ${displayName} Ji,`,
+        '',
+        'Your AstroParihar Astrologer Portal account has been SUSPENDED by the Administrator.',
+        params.reason ? `Reason: ${params.reason}` : '',
+        '',
+        'While suspended:',
+        '- Your Astrologer Dashboard login is temporarily disabled.',
+        '- Your profile is hidden from the AstroParihar website and mobile app.',
+        '',
+        'To appeal this suspension or request reactivation, please contact Admin at admin@astroparihar.com.',
+        '',
+        'Regards,',
+        'Team AstroParihar',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : [
+        `Namaste ${displayName} Ji,`,
+        '',
+        'Your AstroParihar Astrologer Portal account has been RESTORED and reactivated.',
+        '',
+        'You can now log back into your Astrologer Dashboard using your registered mobile number and toggle your status to Online whenever ready to take consultations.',
+        '',
+        'If you need assistance, contact Admin at admin@astroparihar.com.',
+        '',
+        'Warm regards,',
+        'Team AstroParihar',
+      ].join('\n');
+
+  const html = isSuspended
+    ? `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #1c1917; line-height: 1.65;">
+        <p>Namaste <strong>${escapeHtml(displayName)} Ji</strong>,</p>
+        <p>Your <strong>AstroParihar Astrologer</strong> account has been <strong style="color: #dc2626;">SUSPENDED</strong> by the Administrator.</p>
+        ${params.reason ? `<p style="padding: 10px 14px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; color: #991b1b;"><strong>Reason:</strong> ${escapeHtml(params.reason)}</p>` : ''}
+        <p>Your Astrologer Dashboard login and customer directory visibility are currently disabled. Please contact Admin at <a href="mailto:admin@astroparihar.com" style="color: #9a3412; font-weight: 600;">admin@astroparihar.com</a> for review or reactivation.</p>
+        <p>Regards,<br/>Team AstroParihar</p>
+      </div>
+    `
+    : `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #1c1917; line-height: 1.65;">
+        <p>Namaste <strong>${escapeHtml(displayName)} Ji</strong>,</p>
+        <p>Your <strong>AstroParihar Astrologer</strong> account has been <strong style="color: #059669;">RESTORED</strong>.</p>
+        <p>Your dashboard access and customer profile listing are active again. Please sign in and switch your toggle to <strong>Online</strong> when ready for consultations.</p>
+        <p>For any help, write to <a href="mailto:admin@astroparihar.com" style="color: #9a3412; font-weight: 600;">admin@astroparihar.com</a>.</p>
+        <p>Warm regards,<br/>Team AstroParihar</p>
+      </div>
+    `;
+
+  try {
+    const res = await sendSmtpEmail({
+      to,
+      subject,
+      body,
+      html,
+      candidateName: displayName,
+      candidateId: params.astrologerId,
+    });
+    if (res.success) {
+      await adminDb
+        .collection('communications')
+        .add({
+          channel: 'Email',
+          type: isSuspended ? 'Account Suspension Notice' : 'Account Restored Notice',
+          toEmail: to,
+          candidate: displayName,
+          candidateId: params.astrologerId,
+          subject,
+          preview: body.slice(0, 140),
+          status: 'Delivered',
+          direction: 'outbound',
+          provider: 'smtp',
+          messageId: res.messageId || '',
+          createdAt: new Date().toISOString(),
+        })
+        .catch(() => {});
+      return { sent: true, recipient: to };
+    }
+  } catch (err) {
+    console.warn('[admin/astrologers] email notification warning:', err);
+  }
+  return { sent: false };
+}
 
 const MANAGED_ASTROLOGER_STATUSES = [
   'approved',
@@ -58,6 +202,53 @@ function normalizeAstrologerRecord(id: string, data: Record<string, any>) {
       : Number(data.experience)) ||
     10;
 
+  const isFullTimeApproved = Boolean(data.isFullTimeApproved || status === 'full_time' || status === 'verified');
+  const probationMonths = Math.max(1, Number(data.probationMonths) || 3);
+  const baseTotalDays = Math.max(1, Number(data.probationDaysTotal) || probationMonths * 30);
+  const probationStartedAt = String(data.probationStartedAt || data.approvedAt || data.createdAt || '');
+  const startMs = probationStartedAt ? Date.parse(probationStartedAt) : 0;
+  const rawEndMs = data.probationEndDate ? Date.parse(String(data.probationEndDate)) : 0;
+  const endMs = !Number.isNaN(rawEndMs) && rawEndMs > 0
+    ? rawEndMs
+    : startMs > 0 && !Number.isNaN(startMs)
+    ? startMs + baseTotalDays * 86400000
+    : 0;
+  const probationEndDate = endMs > 0 ? new Date(endMs).toISOString() : '';
+  const effectiveTotalDays =
+    startMs > 0 && !Number.isNaN(startMs) && endMs > startMs
+      ? Math.max(1, Math.round((endMs - startMs) / 86400000))
+      : baseTotalDays;
+  const nowMs = Date.now();
+  const probationDaysElapsed =
+    startMs > 0 && !Number.isNaN(startMs)
+      ? Math.max(1, Math.min(effectiveTotalDays, Math.floor(Math.max(0, nowMs - startMs) / 86400000) + 1))
+      : 0;
+  const probationDaysRemaining =
+    endMs > 0 ? Math.max(0, Math.ceil((endMs - nowMs) / 86400000)) : effectiveTotalDays;
+  const probationOverdueDays =
+    endMs > 0 && nowMs > endMs && !isFullTimeApproved
+      ? Math.max(1, Math.floor((nowMs - endMs) / 86400000))
+      : 0;
+  const probationProgressPct =
+    effectiveTotalDays > 0
+      ? Math.min(100, Math.max(0, Math.round((probationDaysElapsed / effectiveTotalDays) * 100)))
+      : 0;
+
+  const checkpointLogs = Array.isArray(data.checkpointLogs) ? data.checkpointLogs : [];
+  const checkpointsTotal = Number(data.checkpointsTotal) || 3;
+  const checkpointsCompleted = Math.min(
+    checkpointsTotal,
+    Number(data.checkpointsCompleted ?? checkpointLogs.length) || 0
+  );
+  const probationAuditStatus = isFullTimeApproved
+    ? 'completed'
+    : probationOverdueDays > 0
+    ? 'overdue'
+    : String(data.probationAuditStatus || 'active');
+
+  const origin = classifyApplicationOrigin(data);
+  const channelLabel = data.submittedFrom || formatOriginLabel(origin);
+
   return {
     id,
     name: data.name || 'Unknown Astrologer',
@@ -77,10 +268,25 @@ function normalizeAstrologerRecord(id: string, data: Record<string, any>) {
     isActive,
     isSuspended,
     isFeatured: Boolean(data.isFeatured),
-    isFullTimeApproved: Boolean(data.isFullTimeApproved || status === 'full_time' || status === 'verified'),
-    probationMonths: Number(data.probationMonths) || 3,
+    isFullTimeApproved,
+    probationMonths,
+    probationDaysTotal: effectiveTotalDays,
+    probationDaysElapsed,
+    probationDaysRemaining,
+    probationOverdueDays,
+    probationProgressPct,
+    probationStartedAt,
     probationTarget: Number(data.probationTarget) || 25,
-    probationEndDate: String(data.probationEndDate || ''),
+    probationEndDate,
+    checkpointsCompleted,
+    checkpointsTotal,
+    checkpointLogs,
+    probationAuditStatus,
+    applicationChannel: origin,
+    channelLabel,
+    platform: String(data.platform || ''),
+    submittedFrom: String(data.submittedFrom || ''),
+    source: String(data.source || ''),
     fullTimeApprovalRequested: Boolean(data.fullTimeApprovalRequested),
     fullTimeApprovalRequestedAt: String(data.fullTimeApprovalRequestedAt || ''),
     realCompletedConsultations: 0,
@@ -146,6 +352,22 @@ export async function GET(req: NextRequest) {
       });
     } catch {}
 
+    const isGenericAstroName = (val: any): boolean => {
+      const s = String(val || '').trim().toLowerCase();
+      return !s || ['verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(s);
+    };
+
+    const candSnapById = new Map<string, Record<string, any>>();
+    try {
+      const needsCandidateLookup = snap.docs.some((d: any) => isGenericAstroName(d.data()?.name));
+      if (needsCandidateLookup) {
+        const candsSnap = await adminDb.collection('candidates').get();
+        candsSnap.docs.forEach((cd: any) => {
+          candSnapById.set(cd.id, cd.data() || {});
+        });
+      }
+    } catch {}
+
     snap.docs.forEach((docSnap: any) => {
       const data = docSnap.data() || {};
       const status = String(data.status || '').toLowerCase().trim();
@@ -155,7 +377,19 @@ export async function GET(req: NextRequest) {
         Boolean(data.isVerified || data.isSuspended || data.previousStatus);
 
       if (isManaged) {
-        const rec = normalizeAstrologerRecord(docSnap.id, data);
+        const mergedData = { ...data };
+        if (isGenericAstroName(mergedData.name)) {
+          const cand = candSnapById.get(docSnap.id);
+          const realName = cand
+            ? [cand.name, cand.fullName, cand.applicationData?.name, cand.applicationData?.fullName].find(
+                (n) => !isGenericAstroName(n)
+              )
+            : null;
+          if (realName) {
+            mergedData.name = String(realName).trim();
+          }
+        }
+        const rec = normalizeAstrologerRecord(docSnap.id, mergedData);
         rec.realCompletedConsultations = Math.max(
           Number(data.consultationsCount || 0),
           completedMap.get(docSnap.id) || 0
@@ -269,6 +503,17 @@ export async function POST(req: NextRequest) {
       };
 
       await adminDb.collection('astrologers').doc(newId).set(newRecord);
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'astrologer',
+        action: 'ASTROLOGER_CREATED',
+        entity: `Astrologer: ${name}`,
+        entityId: newId,
+        newValue: `Rate ₹${rate}/min · Status: approved`,
+        details: `Created new human astrologer profile (${phone || newRecord.email || 'no phone'}).`,
+      });
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(newId, newRecord),
@@ -284,13 +529,21 @@ export async function POST(req: NextRequest) {
 
     const docRef = adminDb.collection('astrologers').doc(astrologerId);
     const snap = await docRef.get();
-    if (!snap.exists) {
+    let existing: Record<string, any> | null = snap.exists ? snap.data() || {} : null;
+    if (!existing) {
+      try {
+        const candFallbackSnap = await adminDb.collection('candidates').doc(astrologerId).get();
+        if (candFallbackSnap.exists) {
+          existing = candFallbackSnap.data() || {};
+        }
+      } catch {}
+    }
+    if (!existing) {
       return NextResponse.json(
         { success: false, error: 'Astrologer record not found' },
         { status: 404 }
       );
     }
-    const existing = snap.data() || {};
     const currentStatus = String(existing.status || 'approved').toLowerCase().trim();
 
     // 1. Toggle Online / Offline
@@ -313,6 +566,18 @@ export async function POST(req: NextRequest) {
         updatedAt: nowIso,
       };
       await docRef.set(patch, { merge: true });
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'status',
+        action: nextOnline ? 'ASTROLOGER_SET_ONLINE' : 'ASTROLOGER_SET_OFFLINE',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: existing.isOnline ? 'Online' : 'Offline',
+        newValue: nextOnline ? 'Online' : 'Offline',
+        details: `Toggled availability to ${nextOnline ? 'Online' : 'Offline'}.`,
+      });
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
@@ -369,6 +634,20 @@ export async function POST(req: NextRequest) {
         updatedAt: nowIso,
       });
 
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'status',
+        action: nextActive ? 'ASTROLOGER_ACTIVATED' : 'ASTROLOGER_DEACTIVATED',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: String(existing.status || (existing.isActive === false ? 'deactivated' : 'active')),
+        newValue: String(patch.status),
+        severity: nextActive ? 'info' : 'warning',
+        details: `Account ${nextActive ? 'reactivated' : 'deactivated'} by Admin.`,
+      });
+
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
@@ -378,6 +657,10 @@ export async function POST(req: NextRequest) {
     // 3. Suspend Astrologer (Hides from App & Web + Forces Offline + Disables Individual Dashboard)
     if (action === 'suspend') {
       const reason = String(body.reason || '').trim() || 'Suspended by Administrator';
+      const candForSuspend =
+        !existing.email || !existing.name
+          ? await resolveCandidateByAstroIdOrPhone(astrologerId, existing)
+          : null;
       const patch = {
         isSuspended: true,
         isActive: false,
@@ -410,9 +693,32 @@ export async function POST(req: NextRequest) {
         updatedAt: nowIso,
       });
 
+      const emailNotification = await sendSuspensionOrRestoreEmail({
+        astrologerId,
+        name: existing.name || candForSuspend?.name || 'Astrologer',
+        email: existing.email || candForSuspend?.email || '',
+        actionType: 'suspended',
+        reason,
+      });
+
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'status',
+        action: 'ASTROLOGER_SUSPENDED',
+        entity: `Astrologer: ${existing.name || candForSuspend?.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: String(currentStatus || 'approved'),
+        newValue: 'suspended',
+        severity: 'warning',
+        details: `Suspended account (${reason}). Email notification sent: ${emailNotification.sent ? 'Yes' : 'No'}.`,
+      });
+
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
+        emailNotification,
       });
     }
 
@@ -423,7 +729,15 @@ export async function POST(req: NextRequest) {
           ? existing.previousStatus
           : 'approved';
 
-      const patch = {
+      const isGenericName = (val: any): boolean => {
+        const s = String(val || '').trim().toLowerCase();
+        return !s || ['verified astrologer', 'astrologer', 'astrologer candidate', 'unknown astrologer', 'acharya'].includes(s);
+      };
+
+      // Backfill real profile details from candidates/{id} (or matching phone) if astrologers/{id} ever had generic placeholder name
+      const candData = await resolveCandidateByAstroIdOrPhone(astrologerId, existing);
+
+      const patch: Record<string, any> = {
         isSuspended: false,
         isActive: true,
         dashboardDisabled: false,
@@ -434,6 +748,24 @@ export async function POST(req: NextRequest) {
         unsuspendedAt: nowIso,
         updatedAt: nowIso,
       };
+
+      if (candData) {
+        const candName = [candData.name, candData.fullName, candData.applicationData?.name]
+          .find((n) => !isGenericName(n));
+        if (isGenericName(existing.name) && candName) {
+          patch.name = String(candName).trim();
+        }
+        if (!existing.email && candData.email) patch.email = candData.email;
+        if (!existing.phone && (candData.phone || candData.whatsapp)) patch.phone = candData.phone || candData.whatsapp;
+        if (!existing.city && (candData.city || candData.location)) patch.city = candData.city || candData.location;
+        if (!existing.skills && candData.specialisations) {
+          patch.skills = Array.isArray(candData.specialisations)
+            ? candData.specialisations.join(', ')
+            : candData.specialisations;
+        }
+        if (!existing.experience && candData.experience) patch.experience = candData.experience;
+        if (!existing.bio && (candData.bio || candData.about)) patch.bio = candData.bio || candData.about;
+      }
 
       await docRef.set(patch, { merge: true });
       await mirrorCandidateStatus(astrologerId, {
@@ -449,19 +781,53 @@ export async function POST(req: NextRequest) {
         updatedAt: nowIso,
       });
 
+      const emailNotification = await sendSuspensionOrRestoreEmail({
+        astrologerId,
+        name: patch.name || existing.name || candData?.name || 'Astrologer',
+        email: patch.email || existing.email || candData?.email || '',
+        actionType: 'restored',
+      });
+
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'status',
+        action: 'ASTROLOGER_RESTORED',
+        entity: `Astrologer: ${patch.name || existing.name || candData?.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: 'suspended',
+        newValue: String(restoredStatus),
+        details: `Restored suspended astrologer account to "${restoredStatus}". Email notification sent: ${emailNotification.sent ? 'Yes' : 'No'}.`,
+      });
+
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
+        emailNotification,
       });
     }
 
     // 5. Toggle Featured
     if (action === 'toggle_featured') {
+      const nextFeatured = Boolean(body.isFeatured);
       const patch = {
-        isFeatured: Boolean(body.isFeatured),
+        isFeatured: nextFeatured,
         updatedAt: nowIso,
       };
       await docRef.set(patch, { merge: true });
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'astrologer',
+        action: nextFeatured ? 'ASTROLOGER_FEATURED' : 'ASTROLOGER_UNFEATURED',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: existing.isFeatured ? 'Featured' : 'Standard',
+        newValue: nextFeatured ? 'Featured' : 'Standard',
+        details: `${nextFeatured ? 'Featured' : 'Removed featured badge for'} astrologer profile.`,
+      });
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
@@ -498,6 +864,18 @@ export async function POST(req: NextRequest) {
         lifecycleStatus: 'full_time',
         updatedAt: nowIso,
       });
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'status',
+        action: 'ASTROLOGER_FULL_TIME_APPROVED',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: String(currentStatus),
+        newValue: 'full_time',
+        details: 'Approved astrologer from Probation to Full-Time Verified status.',
+      });
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
@@ -510,13 +888,19 @@ export async function POST(req: NextRequest) {
         1,
         Number(body.extensionDays) || Number(body.extensionMonths || 1) * 30
       );
+      const startedIso = String(existing.probationStartedAt || existing.approvedAt || existing.createdAt || nowIso);
+      const startMs = Date.parse(startedIso) || Date.now();
       const currentEndMs = existing.probationEndDate
         ? Math.max(Date.now(), new Date(existing.probationEndDate).getTime())
-        : Date.now();
+        : Math.max(Date.now(), startMs + (Number(existing.probationDaysTotal || (Number(existing.probationMonths || 3) * 30))) * 86400000);
       const nextEndDate =
         typeof body.probationEndDate === 'string' && body.probationEndDate.trim()
           ? new Date(body.probationEndDate.trim()).toISOString()
           : new Date(currentEndMs + extensionDays * 24 * 60 * 60 * 1000).toISOString();
+      const nextTotalDays = Math.max(
+        1,
+        Math.round((Date.parse(nextEndDate) - startMs) / 86400000)
+      );
       const patch = {
         status: 'probation',
         lifecycleStatus: 'probation',
@@ -525,7 +909,10 @@ export async function POST(req: NextRequest) {
         isActive: true,
         isSuspended: false,
         dashboardDisabled: false,
+        probationStartedAt: startedIso,
         probationEndDate: nextEndDate,
+        probationDaysTotal: nextTotalDays,
+        probationAuditStatus: 'extended',
         probationMonths:
           body.probationMonths !== undefined
             ? Math.max(1, Number(body.probationMonths) || 3)
@@ -542,13 +929,211 @@ export async function POST(req: NextRequest) {
         lifecycleStatus: 'probation',
         isFullTimeApproved: false,
         fullTimeApprovalRequested: false,
+        probationStartedAt: startedIso,
         probationEndDate: nextEndDate,
+        probationDaysTotal: nextTotalDays,
+        probationAuditStatus: 'extended',
         updatedAt: nowIso,
+      });
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Probation Tracker',
+        category: 'status',
+        action: 'ASTROLOGER_PROBATION_EXTENDED',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: String(existing.probationEndDate || currentStatus),
+        newValue: nextEndDate,
+        details: `Extended probation by ${extensionDays} day(s) until ${nextEndDate.slice(0, 10)} (total window: ${nextTotalDays} days).`,
       });
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
       });
+    }
+
+    // 6C. Add Probation Audit Checkpoint
+    if (action === 'add_checkpoint') {
+      const existingLogs = Array.isArray(existing.checkpointLogs) ? existing.checkpointLogs : [];
+      const dayNumber = Math.max(1, Number(body.day) || (existingLogs.length === 0 ? 7 : existingLogs.length === 1 ? 30 : 60));
+      const scoreVal = Math.max(0, Math.min(100, Number(body.score) || 90));
+      const notesVal = String(body.notes || '').trim() || `Day ${dayNumber} probation audit checkpoint completed.`;
+      const nextAuditStatus = String(body.probationAuditStatus || existing.probationAuditStatus || 'active');
+      const newLog = {
+        day: dayNumber,
+        date: new Date().toISOString().slice(0, 10),
+        notes: notesVal,
+        score: scoreVal,
+        auditor: String(body.auditor || 'Admin Reviewer'),
+        recordedAt: nowIso,
+      };
+      const nextLogs = [...existingLogs, newLog];
+      const nextTotal = Math.max(Number(existing.checkpointsTotal) || 3, nextLogs.length);
+      const patch = {
+        checkpointLogs: nextLogs,
+        checkpointsCompleted: nextLogs.length,
+        checkpointsTotal: nextTotal,
+        probationAuditStatus: nextAuditStatus,
+        updatedAt: nowIso,
+      };
+      await docRef.set(patch, { merge: true });
+      await mirrorCandidateStatus(astrologerId, {
+        checkpointLogs: nextLogs,
+        checkpointsCompleted: nextLogs.length,
+        probationAuditStatus: nextAuditStatus,
+        updatedAt: nowIso,
+      });
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Probation Tracker',
+        category: 'review',
+        action: 'PROBATION_CHECKPOINT_LOGGED',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        newValue: `Day ${dayNumber} · ${scoreVal}%`,
+        details: `Logged Day ${dayNumber} probation audit checkpoint (${scoreVal}%): ${notesVal}`,
+      });
+      return NextResponse.json({
+        success: true,
+        astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
+      });
+    }
+
+    // 6D. Update Probation Tracking Settings (Days, Target, Start/End Date, Risk Status)
+    if (action === 'update_probation_settings') {
+      const startedAt =
+        typeof body.probationStartedAt === 'string' && body.probationStartedAt.trim()
+          ? new Date(body.probationStartedAt.trim()).toISOString()
+          : String(existing.probationStartedAt || existing.approvedAt || existing.createdAt || nowIso);
+      const startMs = Date.parse(startedAt) || Date.now();
+      const targetCalls = Math.max(1, Number(body.probationTarget) || Number(existing.probationTarget) || 25);
+      const monthsVal = Math.max(1, Number(body.probationMonths) || Number(existing.probationMonths) || 3);
+      let endDateIso = '';
+      if (typeof body.probationEndDate === 'string' && body.probationEndDate.trim()) {
+        endDateIso = new Date(body.probationEndDate.trim()).toISOString();
+      } else {
+        const dTotal = Math.max(1, Number(body.probationDaysTotal) || monthsVal * 30);
+        endDateIso = new Date(startMs + dTotal * 86400000).toISOString();
+      }
+      const computedDaysTotal = Math.max(1, Math.round((Date.parse(endDateIso) - startMs) / 86400000));
+      const nextAuditStatus = String(body.probationAuditStatus || existing.probationAuditStatus || 'active');
+
+      const patch = {
+        probationStartedAt: startedAt,
+        probationEndDate: endDateIso,
+        probationDaysTotal: computedDaysTotal,
+        probationMonths: monthsVal,
+        probationTarget: targetCalls,
+        probationAuditStatus: nextAuditStatus,
+        updatedAt: nowIso,
+      };
+      await docRef.set(patch, { merge: true });
+      await mirrorCandidateStatus(astrologerId, {
+        ...patch,
+      });
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Probation Tracker',
+        category: 'status',
+        action: 'PROBATION_SETTINGS_UPDATED',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: String(existing.probationEndDate || '').slice(0, 10) || 'default',
+        newValue: `${computedDaysTotal}d (${endDateIso.slice(0, 10)}) · Target ${targetCalls}`,
+        details: `Updated probation tracking configuration (${startedAt.slice(0, 10)} → ${endDateIso.slice(0, 10)}, target ${targetCalls} calls, status ${nextAuditStatus}).`,
+      });
+      return NextResponse.json({
+        success: true,
+        astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
+      });
+    }
+
+    // 6E. Send Credentials / Probation Reminder Email
+    if (action === 'send_credentials_email') {
+      const targetEmail = String(body.email || existing.email || '').trim();
+      if (!isRealEmail(targetEmail)) {
+        return NextResponse.json(
+          { success: false, error: 'No valid email address found for this astrologer' },
+          { status: 400 }
+        );
+      }
+      const norm = normalizeAstrologerRecord(astrologerId, existing);
+      const customNote = String(body.message || '').trim();
+      const subject = 'AstroParihar Portal Access & Probation Status Update';
+      const bodyText = [
+        `Namaste ${norm.name} Ji,`,
+        '',
+        'Here is your current AstroParihar Astrologer Portal & Probation Summary:',
+        `- Registered Mobile Number: ${norm.phone || 'Your registered phone'}`,
+        `- Probation Window: ${norm.probationStartedAt ? norm.probationStartedAt.slice(0, 10) : 'Active'} to ${norm.probationEndDate ? norm.probationEndDate.slice(0, 10) : 'Ongoing'}`,
+        `- Probation Progress: Day ${norm.probationDaysElapsed} of ${norm.probationDaysTotal} (${norm.probationDaysRemaining} days remaining)`,
+        `- Consultation Target Progress: ${Math.max(Number(norm.consultations || 0), Number(norm.realCompletedConsultations || 0))} / ${norm.probationTarget} completed calls`,
+        '',
+        customNote ? `Admin Note: ${customNote}\n` : '',
+        'Sign in via the AstroParihar Mobile App (Astrologer Sign In) or https://astroparihar.com/astrologer-login using OTP.',
+        '',
+        'Warm regards,',
+        'Team AstroParihar (admin@astroparihar.com)',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #1c1917; line-height: 1.65;">
+          <p>Namaste <strong>${escapeHtml(norm.name)} Ji</strong>,</p>
+          <p>Here is your AstroParihar Astrologer Portal login &amp; probation tracking summary:</p>
+          <div style="background: #fdfbf7; border: 1px solid #e7dcc8; border-radius: 10px; padding: 14px 18px; margin: 14px 0; font-size: 13.5px;">
+            <div><strong>Mobile Login:</strong> ${escapeHtml(norm.phone || 'Registered number')} (OTP Verification)</div>
+            <div><strong>Probation Timeline:</strong> Day ${norm.probationDaysElapsed} of ${norm.probationDaysTotal} (${norm.probationDaysRemaining} days left)</div>
+            <div><strong>End Date:</strong> ${escapeHtml(norm.probationEndDate ? norm.probationEndDate.slice(0, 10) : 'Active')}</div>
+            <div><strong>Consultations Completed:</strong> ${Math.max(Number(norm.consultations || 0), Number(norm.realCompletedConsultations || 0))} / ${norm.probationTarget}</div>
+          </div>
+          ${customNote ? `<p style="padding: 10px 14px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px;"><strong>Note from Admin:</strong> ${escapeHtml(customNote)}</p>` : ''}
+          <p>Portal Link: <a href="https://astroparihar.com/astrologer-login" style="color: #9a3412; font-weight: 600;">https://astroparihar.com/astrologer-login</a></p>
+          <p>Warm regards,<br/><strong>Team AstroParihar</strong></p>
+        </div>
+      `;
+      const emailRes = await sendSmtpEmail({
+        to: targetEmail,
+        subject,
+        body: bodyText,
+        html,
+        candidateName: norm.name,
+        candidateId: astrologerId,
+      });
+      if (!emailRes.success) {
+        return NextResponse.json(
+          { success: false, error: 'Failed to send email via SMTP' },
+          { status: 500 }
+        );
+      }
+      await adminDb.collection('communications').add({
+        channel: 'Email',
+        type: 'Probation & Credentials Update',
+        toEmail: targetEmail,
+        candidate: norm.name,
+        candidateId: astrologerId,
+        subject,
+        preview: bodyText.slice(0, 140),
+        status: 'Delivered',
+        direction: 'outbound',
+        provider: 'smtp',
+        createdAt: nowIso,
+      }).catch(() => {});
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Probation Tracker',
+        category: 'outreach',
+        action: 'PROBATION_EMAIL_SENT',
+        entity: `Astrologer: ${norm.name}`,
+        entityId: astrologerId,
+        newValue: targetEmail,
+        details: `Dispatched credentials & probation tracking email to ${targetEmail}.`,
+      });
+      return NextResponse.json({ success: true, recipient: targetEmail });
     }
 
     // 7. Update Admin Stats, Pricing, Profile & Reviews
@@ -633,6 +1218,17 @@ export async function POST(req: NextRequest) {
           updatedAt: nowIso,
         });
       }
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'astrologer',
+        action: 'ASTROLOGER_PROFILE_UPDATED',
+        entity: `Astrologer: ${patch.name || existing.name || astrologerId}`,
+        entityId: astrologerId,
+        newValue: Object.keys(patch).filter((k) => k !== 'updatedAt').join(', '),
+        details: `Updated astrologer profile/pricing fields: ${Object.keys(patch).filter((k) => k !== 'updatedAt').join(', ')}.`,
+      });
       return NextResponse.json({
         success: true,
         astrologer: normalizeAstrologerRecord(astrologerId, { ...existing, ...patch }),
@@ -642,6 +1238,19 @@ export async function POST(req: NextRequest) {
     // 8. Permanently Delete Astrologer
     if (action === 'delete_astrologer') {
       await docRef.delete();
+      await recordServerAudit({
+        req,
+        source: 'Admin Panel',
+        module: 'Human Astrologers',
+        category: 'deletion',
+        action: 'ASTROLOGER_DELETED',
+        entity: `Astrologer: ${existing.name || astrologerId}`,
+        entityId: astrologerId,
+        previousValue: String(existing.status || 'active'),
+        newValue: 'DELETED',
+        severity: 'critical',
+        details: `Permanently deleted astrologer record (${existing.phone || existing.email || astrologerId}).`,
+      });
       return NextResponse.json({ success: true, deletedId: astrologerId });
     }
 

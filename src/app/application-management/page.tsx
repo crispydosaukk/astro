@@ -10,6 +10,7 @@ import {
   subscribeToCandidates, 
   updateCandidateStatus 
 } from '@/lib/firebase/candidateService';
+import { logAuditEvent } from '@/lib/auditLogService';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 
 export default function ApplicationManagementPage() {
@@ -55,6 +56,19 @@ export default function ApplicationManagementPage() {
         applicationStatus: newAppStatus,
         isSuspended,
       } as any : c));
+      const targetCand = candidates.find((c) => c.id === id);
+      logAuditEvent({
+        source: 'AI Agent Dashboard',
+        module: 'Application Management',
+        category: 'status',
+        action: `APPLICATION_${newAppStatus.toUpperCase().replace(/\s+/g, '_')}`,
+        entity: `Candidate: ${targetCand?.name || id}`,
+        entityId: id,
+        previousValue: String(targetCand?.applicationStatus || targetCand?.lifecycleStatus || ''),
+        newValue: `${newAppStatus} (${newLifecycle})`,
+        severity: isSuspended || newLifecycle === 'rejected' ? 'warning' : 'info',
+        details: `Updated application status in AI Agent Dashboard to "${newAppStatus}" (${newLifecycle}).`,
+      });
       setToastMessage(`Application updated to "${newAppStatus}"!`);
       setTimeout(() => setToastMessage(null), 3000);
     } catch (e) {
@@ -107,6 +121,27 @@ export default function ApplicationManagementPage() {
     } catch (e) {
       console.warn('Suspend toggle error:', e);
     }
+  };
+
+  const handleDeleteApplications = async (ids: string[]) => {
+    if (!ids || ids.length === 0) return;
+    const res = await fetch('/api/admin/applications/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || 'Failed to delete applications');
+    }
+    const idSet = new Set(ids);
+    setCandidates((prev) => prev.filter((c) => !idSet.has(c.id)));
+    setToastMessage(
+      ids.length === 1
+        ? 'Application deleted permanently.'
+        : `${ids.length} applications deleted permanently.`
+    );
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   // Export CSV
@@ -183,9 +218,9 @@ export default function ApplicationManagementPage() {
       <div className="space-y-5">
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div>
-            <h1 className="text-4xl font-bold text-foreground">Application Management</h1>
+            <h1 className="text-4xl font-bold text-foreground">AI Agent Applications</h1>
             <p className="text-muted-foreground mt-1 text-md">
-              {candidates.length} applications tracked in real-time — monitor candidate screening, verify credentials, and manage onboarding pipeline
+              {candidates.length} AI agent &amp; campaign applications tracked in real-time — Direct Web &amp; App submissions are managed in Admin Dashboard
             </p>
           </div>
           {toastMessage && (
@@ -224,6 +259,7 @@ export default function ApplicationManagementPage() {
             candidates={filteredCandidates} 
             onUpdateStatus={handleUpdateStatus}
             onSuspendToggle={handleSuspendToggle}
+            onDeleteApplications={handleDeleteApplications}
           />
         )}
       </div>

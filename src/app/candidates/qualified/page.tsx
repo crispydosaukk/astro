@@ -12,6 +12,7 @@ import {
 } from '@/lib/firebase/candidateService';
 import CandidateProfileModal from '@/components/candidates/CandidateProfileModal';
 import Link from 'next/link';
+import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function QualifiedCandidatesPage() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -48,6 +49,19 @@ export default function QualifiedCandidatesPage() {
         outreachStatus: 'Approved',
         lifecycleStatus: 'ready-for-outreach',
       });
+      const cand = candidates.find(c => c.id === id);
+      logAuditEvent({
+        source: 'AI Agent Dashboard',
+        module: 'Qualified Candidates',
+        category: 'status',
+        action: 'QUALIFIED_CANDIDATE_APPROVED',
+        entity: `Candidate: ${cand?.name || id}`,
+        entityId: id,
+        previousValue: cand?.lifecycleStatus || 'qualified',
+        newValue: 'ready-for-outreach',
+        details: `Approved qualified candidate ${cand?.name || id} for outreach.`,
+        severity: 'info',
+      });
       setCandidates(prev => prev.map(c => c.id === id ? { ...c, outreachStatus: 'Approved', lifecycleStatus: 'ready-for-outreach' } : c));
       setToastMessage('Candidate approved for outreach!');
       setTimeout(() => setToastMessage(null), 3000);
@@ -73,6 +87,17 @@ export default function QualifiedCandidatesPage() {
           lifecycleStatus: 'ready-for-outreach',
         });
       }
+      logAuditEvent({
+        source: 'AI Agent Dashboard',
+        module: 'Qualified Candidates',
+        category: 'status',
+        action: 'QUALIFIED_CANDIDATES_BULK_APPROVED',
+        entity: `Bulk Qualified (${targets.length} candidates)`,
+        entityId: targets.join(',').slice(0, 60),
+        newValue: 'ready-for-outreach',
+        details: `Bulk approved ${targets.length} qualified candidates for outreach.`,
+        severity: 'info',
+      });
       setCandidates(prev => prev.map(c => targets.includes(c.id) ? { ...c, outreachStatus: 'Approved', lifecycleStatus: 'ready-for-outreach' } : c));
       setToastMessage(`Approved ${targets.length} candidates for outreach!`);
       setSelected([]);
