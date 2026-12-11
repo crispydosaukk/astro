@@ -8,13 +8,34 @@ const __dirname = path.dirname(__filename);
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
-  serverExternalPackages: ['firebase-admin', 'nodemailer', 'razorpay'],
+  serverExternalPackages: ['firebase-admin', 'nodemailer', 'razorpay', 'stripe', 'openai'],
   outputFileTracingRoot: __dirname,
   productionBrowserSourceMaps: false, // Disabled to save memory
   experimental: {
-    // Reduce memory usage during build on limited GoDaddy servers
+    // Reduce memory usage during build on memory-constrained build servers
     workerThreads: false,
     cpus: 1,
+    memoryBasedWorkersCount: true,
+    webpackMemoryOptimizations: true,
+    preloadEntriesOnStart: false,
+    serverSourceMaps: false,
+    enablePrerenderSourceMaps: false,
+    staticGenerationMaxConcurrency: 1,
+    optimizePackageImports: [
+      'lucide-react',
+      '@heroicons/react',
+      'date-fns',
+      'recharts',
+      'framer-motion',
+    ],
+  },
+  webpack: (config, { dev }) => {
+    if (!dev) {
+      // Fresh builds wipe .next anyway; disabling persistent/in-memory pack cache cuts peak RSS memory
+      config.cache = false;
+      config.parallelism = 1;
+    }
+    return config;
   },
 
 
