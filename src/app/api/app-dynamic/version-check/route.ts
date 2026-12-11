@@ -116,13 +116,29 @@ export async function GET(request: NextRequest) {
       console.warn('[version-check] CMS read fallback:', err);
     }
 
-    let latestVersion =
-      platform === 'ios' ? appUpdate.latestIosVersion : appUpdate.latestAndroidVersion;
-    const minSupportedVersion =
+    // Sanitize legacy placeholder iOS CMS values ('2.5.6' / '2.0.0' / un-indexed Apple URL)
+    const isLegacyIosPlaceholder =
+      platform === 'ios' &&
+      appUpdate.latestIosVersion === '2.5.6' &&
+      appUpdate.minSupportedIosVersion === '2.0.0' &&
+      (!appUpdate.iosStoreUrl || appUpdate.iosStoreUrl === 'https://apps.apple.com/app/astroparihar');
+
+    let latestVersion = isLegacyIosPlaceholder
+      ? '1.0.16'
+      : platform === 'ios'
+      ? appUpdate.latestIosVersion
+      : appUpdate.latestAndroidVersion;
+    const minSupportedVersion = isLegacyIosPlaceholder
+      ? '1.0.0'
+      : platform === 'ios'
+      ? appUpdate.minSupportedIosVersion
+      : appUpdate.minSupportedAndroidVersion;
+    let storeUrl =
       platform === 'ios'
-        ? appUpdate.minSupportedIosVersion
-        : appUpdate.minSupportedAndroidVersion;
-    let storeUrl = platform === 'ios' ? appUpdate.iosStoreUrl : appUpdate.androidStoreUrl;
+        ? appUpdate.iosStoreUrl === 'https://apps.apple.com/app/astroparihar'
+          ? ''
+          : appUpdate.iosStoreUrl
+        : appUpdate.androidStoreUrl;
     let source: 'cms' | 'play_store' | 'app_store' = 'cms';
 
     if (appUpdate.enabled !== false && appUpdate.autoCheckStore !== false) {
