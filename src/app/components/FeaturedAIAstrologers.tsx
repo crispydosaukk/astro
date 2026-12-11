@@ -12,18 +12,34 @@ export default function FeaturedAIAstrologers() {
   const [astrologers, setAstrologers] = useState<AIAstrologer[]>(() =>
     DEFAULT_AI_ASTROLOGERS.slice(0, 8)
   );
+  const [pricing, setPricing] = useState({
+    aiVoicePricePerMinute: 7,
+    aiVoicePricePerMinuteUSD: 0.15,
+  });
   const [loading, setLoading] = useState(true);
   const { formatPrice } = useCurrency();
 
   useEffect(() => {
-    getAIAstrologers()
-      .then((data) => {
-        if (data && data.length > 0) {
-          setAstrologers(data.filter((a) => a.isActive !== false).slice(0, 8));
-        }
-      })
-      .catch((err) => console.error('Failed to load AI astrologers:', err))
-      .finally(() => setLoading(false));
+    Promise.all([
+      getAIAstrologers()
+        .then((data) => {
+          if (data && data.length > 0) {
+            setAstrologers(data.filter((a) => a.isActive !== false).slice(0, 8));
+          }
+        })
+        .catch((err) => console.error('Failed to load AI astrologers:', err)),
+      fetch('/api/settings/pricing', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.pricing) {
+            setPricing({
+              aiVoicePricePerMinute: Number(data.pricing.aiVoicePricePerMinute ?? 7),
+              aiVoicePricePerMinuteUSD: Number(data.pricing.aiVoicePricePerMinuteUSD ?? 0.15),
+            });
+          }
+        })
+        .catch((err) => console.warn('Failed to load dynamic AI pricing on home page:', err)),
+    ]).finally(() => setLoading(false));
   }, []);
 
   return (
@@ -145,7 +161,11 @@ export default function FeaturedAIAstrologers() {
                   <div>
                     <span className="text-[10px] text-[#6B5E55] font-semibold block leading-none">Rate</span>
                     <span className="text-sm font-bold text-[#713B32]">
-                      {formatPrice(astro.pricePerMin && astro.pricePerMin !== 20 ? astro.pricePerMin : 7, astro.pricePerMinUSD || 0.15)}<span className="text-[11px] font-normal text-[#6B5E55]">/min</span>
+                      {formatPrice(
+                        pricing.aiVoicePricePerMinute || 7,
+                        pricing.aiVoicePricePerMinuteUSD || 0.15
+                      )}
+                      <span className="text-[11px] font-normal text-[#6B5E55]">/min</span>
                     </span>
                   </div>
 

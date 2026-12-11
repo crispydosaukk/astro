@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { getAIAstrologers, DEFAULT_AI_ASTROLOGERS } from '@/lib/aiAstrologerData';
 import { normalizeVoiceGenderAndId } from '@/lib/neuralVoiceEngine';
+import { getPricingSettings } from '@/lib/settings';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -187,7 +188,12 @@ export async function GET(req: NextRequest) {
     const realAstrologers = formattedDbReal;
 
     // 2. Fetch AI Astrologers (Strictly separated)
-    const aiAstrologersData = await getAIAstrologers();
+    const [aiAstrologersData, pricing] = await Promise.all([
+      getAIAstrologers(),
+      getPricingSettings().catch(() => null),
+    ]);
+    const aiRateINR = pricing?.aiVoicePricePerMinute || 7;
+    const aiRateUSD = pricing?.aiVoicePricePerMinuteUSD || 0.15;
     const formattedAi = (aiAstrologersData || DEFAULT_AI_ASTROLOGERS).map((a) => {
       const voiceMeta = normalizeVoiceGenderAndId(a.voiceGender, a.voiceId, a.name);
       return {
@@ -199,7 +205,9 @@ export async function GET(req: NextRequest) {
         rating: a.rating || 4.98,
         reviews: `${Math.round((a.totalConsultations || 1200) / 100) / 10}k`,
         consultations: `${a.totalConsultations || 1200}+`,
-        price: a.pricePerMin || 10,
+        price: aiRateINR,
+        pricePerMin: aiRateINR,
+        pricePerMinUSD: aiRateUSD,
         isOnline: a.availability === 'online' || a.isActive !== false,
         isAi: true,
         imageUrl: a.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400',

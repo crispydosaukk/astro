@@ -43,6 +43,16 @@ interface ReviewItem {
   comment: string;
 }
 
+const INR_TO_USD_RATE = 0.012;
+
+function formatUsdFromInr(inrAmount: number, explicitUsd?: number): string {
+  const val =
+    typeof explicitUsd === 'number' && explicitUsd > 0
+      ? explicitUsd
+      : (Number(inrAmount) || 0) * INR_TO_USD_RATE;
+  return `$${val.toFixed(2)}`;
+}
+
 interface AstrologerData {
   id: string;
   name: string;
@@ -55,6 +65,7 @@ interface AstrologerData {
   consultations: number;
   revenue: string;
   amount: number;
+  amountUSD?: number;
   badge: string;
   status: string;
   previousStatus?: string;
@@ -915,9 +926,12 @@ export default function AdminAstrologersTable() {
                           <div className="text-xs font-semibold text-foreground max-w-[200px] truncate">
                             {ast.specialty}
                           </div>
-                          <div className="flex items-center gap-2 mt-1 text-xs">
+                          <div className="flex items-center gap-1.5 mt-1 text-xs whitespace-nowrap">
                             <span className="font-bold text-[#C9952B] tabular-nums">
                               ₹{ast.amount || 25}/min
+                            </span>
+                            <span className="font-semibold text-emerald-700 tabular-nums">
+                              ({formatUsdFromInr(ast.amount || 25, ast.amountUSD)}/min)
                             </span>
                             <span className="text-muted-foreground">•</span>
                             <span className="text-muted-foreground tabular-nums">
@@ -1380,7 +1394,10 @@ export default function AdminAstrologersTable() {
                       </div>
                       <div>
                         <label className="block text-xs font-bold text-foreground mb-1">
-                          Rate (₹ / min)
+                          Rate (₹ / min){' '}
+                          <span className="text-emerald-700 font-semibold">
+                            · {formatUsdFromInr(Number(newRate) || 25)}/min
+                          </span>
                         </label>
                         <input
                           type="number"
@@ -1766,7 +1783,10 @@ export default function AdminAstrologersTable() {
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                       <div>
                         <label className="text-xs font-semibold text-muted-foreground block mb-1">
-                          Rate (₹/min)
+                          Rate (₹/min){' '}
+                          <span className="text-emerald-700 font-semibold">
+                            · {formatUsdFromInr(Number(editingAmount) || selectedAstrologer.amount || 25, selectedAstrologer.amountUSD)}/min
+                          </span>
                         </label>
                         <input
                           type="number"
