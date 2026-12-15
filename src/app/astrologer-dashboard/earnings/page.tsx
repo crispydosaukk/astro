@@ -11,51 +11,62 @@ import {
 } from 'lucide-react';
 import { db } from '@/lib/firebase/config';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
-import { useUserData } from '@/lib/useUserData';
+import { useAstrologerSession } from '@/lib/useAstrologerSession';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { format } from 'date-fns';
 
 export default function EarningsPage() {
-  const { user } = useUserData();
+  const { astrologerId, ready } = useAstrologerSession();
   const { formatPrice } = useCurrency();
   const [transactions, setTransactions] = useState<any[]>([]);
   const [totalEarnings, setTotalEarnings] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!ready) return;
+    if (!astrologerId) {
+      setLoading(false);
+      return;
+    }
 
     const q = query(
       collection(db, 'consultations'),
-      where('astrologerId', '==', user.uid),
+      where('astrologerId', '==', astrologerId),
       where('status', '==', 'completed')
     );
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      let total = 0;
-      const docs = snapshot.docs.map((doc) => {
-        const data = doc.data();
-        const earned =
-          Number(data.totalBilledAmount || data.totalAmount || data.amount) ||
-          Number(data.price || 25) * Number(data.durationMinutes || data.duration || 5);
-        total += earned;
-        return { id: doc.id, ...data, computedTotal: earned };
-      });
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        let total = 0;
+        const docs = snapshot.docs.map((doc) => {
+          const data = doc.data();
+          const earned =
+            Number(data.totalBilledAmount || data.totalAmount || data.amount) ||
+            Number(data.price || 25) * Number(data.durationMinutes || data.duration || 5);
+          total += earned;
+          return { id: doc.id, ...data, computedTotal: earned };
+        });
 
-      // Sort by createdAt descending
-      docs.sort((a: any, b: any) => {
-        const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
-        const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
-        return timeB - timeA;
-      });
+        // Sort by createdAt descending
+        docs.sort((a: any, b: any) => {
+          const timeA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+          const timeB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+          return timeB - timeA;
+        });
 
-      setTransactions(docs);
-      setTotalEarnings(total);
-      setLoading(false);
-    });
+        setTransactions(docs);
+        setTotalEarnings(total);
+        setLoading(false);
+      },
+      (error) => {
+        console.warn('Error fetching earnings:', error);
+        setLoading(false);
+      }
+    );
 
     return () => unsubscribe();
-  }, [user]);
+  }, [astrologerId, ready]);
 
   // We format the date nicely
   const formatDate = (timestamp: any) => {

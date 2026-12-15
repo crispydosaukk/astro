@@ -62,7 +62,7 @@ function buildApprovedEmail(params: {
     tokenNumber ? `Application Reference: #${tokenNumber}` : '',
     '',
     'Next Steps to Go Live & Start Taking Consultations:',
-    '1. Open the AstroParihar App (Astrologer Sign In) or visit https://astroparihar.com/astrologer/login',
+    '1. Open the AstroParihar App (Astrologer Sign In) or visit https://astroparihar.com/astrologer-login',
     `2. Sign in using your registered mobile number (${displayPhone}) via OTP verification.`,
     '3. Your account is onboarded with Offline status by default.',
     '4. Inside your Astrologer Dashboard, toggle your availability switch from Offline to Online whenever you are ready to accept calls, chats, and consultations.',
@@ -96,7 +96,7 @@ function buildApprovedEmail(params: {
         <ol style="margin: 0; padding-left: 18px; font-size: 14px; color: #292524;">
           <li style="margin-bottom: 8px;">
             Open the <strong>AstroParihar Mobile App</strong> (<em>Astrologer Sign In</em>) or visit
-            <a href="https://astroparihar.com/astrologer/login" style="color: #9a3412; font-weight: 600;">https://astroparihar.com/astrologer/login</a>.
+            <a href="https://astroparihar.com/astrologer-login" style="color: #9a3412; font-weight: 600;">https://astroparihar.com/astrologer-login</a>.
           </li>
           <li style="margin-bottom: 8px;">
             Enter the phone number you submitted in your application (<strong>${escapeHtml(displayPhone)}</strong>) and verify via OTP.
@@ -142,8 +142,8 @@ function buildRejectedEmail(params: {
     '',
     'Next Steps & How to Re-apply:',
     '1. Verify that your KYC documents (Aadhaar / PAN), profile photo, and practice/qualification certificates are clear and complete.',
-    `2. You may check your application status anytime on https://astroparihar.com/astrologer/login using your submitted mobile number (${displayPhone}).`,
-    '3. You are welcome to submit an updated application with complete credentials at https://astroparihar.com/astrologer/register or write to admin@astroparihar.com for clarification.',
+    `2. You may check your application status anytime on https://astroparihar.com/astrologer-login using your submitted mobile number (${displayPhone}).`,
+    '3. You are welcome to submit an updated application with complete credentials at https://astroparihar.com/apply or write to admin@astroparihar.com for clarification.',
     '',
     'Warm regards,',
     'Team AstroParihar',
@@ -170,10 +170,10 @@ function buildRejectedEmail(params: {
           </li>
           <li style="margin-bottom: 8px;">
             You can view your status by signing in with your submitted phone number (<strong>${escapeHtml(displayPhone)}</strong>) at
-            <a href="https://astroparihar.com/astrologer/login" style="color: #9a3412;">astroparihar.com/astrologer/login</a>.
+            <a href="https://astroparihar.com/astrologer-login" style="color: #9a3412;">astroparihar.com/astrologer-login</a>.
           </li>
           <li>
-            You may re-apply with updated details at <a href="https://astroparihar.com/astrologer/register" style="color: #9a3412;">astroparihar.com/astrologer/register</a> or contact <a href="mailto:admin@astroparihar.com" style="color: #9a3412;">admin@astroparihar.com</a>.
+            You may re-apply with updated details at <a href="https://astroparihar.com/apply" style="color: #9a3412;">astroparihar.com/apply</a> or contact <a href="mailto:admin@astroparihar.com" style="color: #9a3412;">admin@astroparihar.com</a>.
           </li>
         </ul>
       </div>
@@ -196,7 +196,7 @@ function buildSmsText(params: {
   const { status, name, phone } = params;
   const displayPhone = phone || 'your submitted number';
   if (status === 'approved') {
-    return `Namaste ${name} Ji, your AstroParihar Astrologer application is APPROVED! Login on the AstroParihar App or https://astroparihar.com/astrologer/login with your phone number ${displayPhone} via OTP and switch Online in your dashboard to start consultations.`;
+    return `Namaste ${name} Ji, your AstroParihar Astrologer application is APPROVED! Login on the AstroParihar App or https://astroparihar.com/astrologer-login with your phone number ${displayPhone} via OTP and switch Online in your dashboard to start consultations.`;
   }
   return `Namaste ${name} Ji, thank you for applying to AstroParihar. Your application could not be approved at this stage. Please verify your KYC/credentials and sign in with ${displayPhone} or contact admin@astroparihar.com for assistance.`;
 }

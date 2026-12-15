@@ -13,9 +13,11 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import AppLogo from '@/components/ui/AppLogo';
-import { auth } from '@/lib/firebase/config';
+import { auth, db } from '@/lib/firebase/config';
 import { signOut } from 'firebase/auth';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useAstrologerSession } from '@/lib/useAstrologerSession';
 
 const sidebarGroups = [
   {
@@ -26,7 +28,7 @@ const sidebarGroups = [
         icon: MessageSquare,
         label: 'Consultations',
         href: '/astrologer-dashboard/consultations',
-        badge: '3',
+        showPendingBadge: true,
       },
     ],
   },
@@ -41,6 +43,8 @@ const sidebarGroups = [
 
 export default function AstrologerSidebar() {
   const pathname = usePathname();
+  const { astrologerId } = useAstrologerSession();
+  const [pendingCount, setPendingCount] = useState(0);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -48,6 +52,24 @@ export default function AstrologerSidebar() {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!astrologerId) {
+      setPendingCount(0);
+      return;
+    }
+    const q = query(
+      collection(db, 'consultations'),
+      where('astrologerId', '==', astrologerId),
+      where('status', '==', 'pending')
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => setPendingCount(snap.size),
+      () => {}
+    );
+    return () => unsub();
+  }, [astrologerId]);
 
   const confirmLogout = async () => {
     try {
@@ -98,9 +120,9 @@ export default function AstrologerSidebar() {
                       }
                     />
                     <span className="ml-3 flex-1">{item.label}</span>
-                    {item.badge && (
+                    {'showPendingBadge' in item && item.showPendingBadge && pendingCount > 0 && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-accent text-accent-foreground">
-                        {item.badge}
+                        {pendingCount}
                       </span>
                     )}
                   </Link>

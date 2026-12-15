@@ -241,6 +241,28 @@ function AstrologerDashboardContent() {
       }
     };
 
+    const attachCallsListener = (targetId: string) => {
+      if (unsubscribeSnapshot) unsubscribeSnapshot();
+      const q = query(
+        collection(db, 'consultations'),
+        where('astrologerId', '==', targetId),
+        where('status', 'in', ['pending', 'active'])
+      );
+      unsubscribeSnapshot = onSnapshot(
+        q,
+        (snapshot) => {
+          const calls: any[] = [];
+          snapshot.forEach((d) => {
+            calls.push({ id: d.id, ...d.data() });
+          });
+          setActiveCalls(calls);
+        },
+        (err) => {
+          console.warn('Consultations listener notice:', err);
+        }
+      );
+    };
+
     const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
       let verifiedSession: any = null;
       if (typeof window !== 'undefined') {
@@ -254,27 +276,16 @@ function AstrologerDashboardContent() {
 
       if (user) {
         setIsAuthenticated(true);
-        const targetId = verifiedSession?.id || user.uid;
+        const targetId = verifiedSession?.authenticated && verifiedSession?.id
+          ? String(verifiedSession.id)
+          : user.uid;
         loadProfileFromId(targetId);
-
-        // Listen for incoming active calls
-        const q = query(
-          collection(db, 'consultations'),
-          where('astrologerId', '==', targetId),
-          where('status', '==', 'active')
-        );
-
-        unsubscribeSnapshot = onSnapshot(q, (snapshot) => {
-          const calls: any[] = [];
-          snapshot.forEach((doc) => {
-            calls.push({ id: doc.id, ...doc.data() });
-          });
-          setActiveCalls(calls);
-        });
+        attachCallsListener(targetId);
       } else if (verifiedSession && verifiedSession.authenticated && verifiedSession.id) {
+        const targetId = String(verifiedSession.id);
         setIsAuthenticated(true);
-        loadProfileFromId(verifiedSession.id);
-        return;
+        loadProfileFromId(targetId);
+        attachCallsListener(targetId);
       } else {
         // Unauthorized access - block and redirect
         setIsAuthenticated(false);
@@ -953,10 +964,28 @@ function AstrologerDashboardContent() {
                 </div>
               </div>
               <button
-                onClick={() => router.push(`/call/${call.roomID}`)}
-                className="px-6 py-3 rounded-xl font-bold gold-gradient-bg text-white hover:opacity-90 transition-all flex items-center gap-2 shadow-lg"
+                onClick={async () => {
+                  try {
+                    if (call.status === 'pending') {
+                      const res = await fetch('/api/accept-call', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ consultationId: call.id }),
+                      });
+                      if (!res.ok) {
+                        const errData = await res.json().catch(() => ({}));
+                        toast.error(errData.error || 'Could not accept consultation.');
+                        return;
+                      }
+                    }
+                    router.push(`/call/${call.roomID}`);
+                  } catch {
+                    toast.error('Failed to connect to consultation.');
+                  }
+                }}
+                className="px-6 py-3 rounded-xl font-bold gold-gradient-bg text-white hover:opacity-90 transition-all flex items-center gap-2 shadow-lg cursor-pointer"
               >
-                Join Call Now
+                {call.status === 'pending' ? 'Accept & Join Call' : 'Join Call Now'}
               </button>
             </motion.div>
           ))}

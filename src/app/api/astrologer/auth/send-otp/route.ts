@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/lib/firebase/admin';
 import { sendSmtpEmail } from '@/lib/emailSender';
-import { normalizePhoneNumber } from '@/lib/smsSender';
+import { normalizePhoneNumber, phonesMatch, getCanonicalOtpKey } from '@/lib/smsSender';
 
 export const dynamic = 'force-dynamic';
 
@@ -89,8 +89,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const last10 = rawDigits.slice(-10);
     const cleanPhone = normalizePhoneNumber(String(phone));
+    const otpDocKey = getCanonicalOtpKey(String(phone));
+    const last10 = cleanPhone.slice(-10);
 
     let foundRecord: any = null;
     let sourceCollection: 'astrologers' | 'candidates' = 'astrologers';
@@ -100,8 +101,7 @@ export async function POST(req: NextRequest) {
       const astSnap = await adminDb.collection('astrologers').get();
       for (const doc of astSnap.docs) {
         const d = doc.data();
-        const dPhone = String(d.phone || d.whatsapp || d.mobile || '').replace(/\D/g, '');
-        if (dPhone.endsWith(last10)) {
+        if (phonesMatch(d.phone || d.whatsapp || d.mobile || '', String(phone))) {
           foundRecord = { id: doc.id, ...d };
           sourceCollection = 'astrologers';
           break;
@@ -117,8 +117,7 @@ export async function POST(req: NextRequest) {
         const candSnap = await adminDb.collection('candidates').get();
         for (const doc of candSnap.docs) {
           const d = doc.data();
-          const dPhone = String(d.phone || d.whatsapp || d.applicationData?.phone || '').replace(/\D/g, '');
-          if (dPhone.endsWith(last10)) {
+          if (phonesMatch(d.phone || d.whatsapp || d.applicationData?.phone || '', String(phone))) {
             foundRecord = { id: doc.id, ...d };
             sourceCollection = 'candidates';
             break;
@@ -264,7 +263,7 @@ export async function POST(req: NextRequest) {
     // 5. Astrologer is registered and fully approved: generate & dispatch 4-digit OTP via MSG91 + Email backup
     const authKey = process.env.MSG91_AUTH_KEY;
     const templateId = process.env.MSG91_TEMPLATE_ID;
-    const otpDocRef = adminDb.collection(OTP_COLLECTION).doc(last10);
+    const otpDocRef = adminDb.collection(OTP_COLLECTION).doc(otpDocKey);
     const astrologerName = foundRecord.name || 'Astrologer';
     const astrologerEmail = String(foundRecord.email || '').trim();
 

@@ -86,6 +86,7 @@ interface AstrologerRecord {
 export default function AstrologerAuthScreen() {
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [countryCode, setCountryCode] = useState<string>('in');
+  const userTouchedPhoneRef = useRef(false);
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState(['', '', '', '']);
   const [isLoading, setIsLoading] = useState(false);
@@ -169,7 +170,7 @@ export default function AstrologerAuthScreen() {
     fetch('https://api.country.is')
       .then((res) => res.json())
       .then((data) => {
-        if (isMounted && data && data.country) {
+        if (isMounted && !userTouchedPhoneRef.current && data && data.country) {
           setCountryCode(data.country.toLowerCase());
         }
       })
@@ -177,7 +178,7 @@ export default function AstrologerAuthScreen() {
         fetch('https://ipapi.co/json/')
           .then((res) => res.json())
           .then((data) => {
-            if (isMounted && data && data.country_code) {
+            if (isMounted && !userTouchedPhoneRef.current && data && data.country_code) {
               setCountryCode(data.country_code.toLowerCase());
             }
           })
@@ -634,6 +635,7 @@ export default function AstrologerAuthScreen() {
                       country={countryCode}
                       value={phone}
                       onChange={(val) => {
+                        userTouchedPhoneRef.current = true;
                         setPhone(val);
                         if (errorState) setErrorState(null);
                       }}

@@ -60,6 +60,9 @@ const nextConfig = {
   },
   async redirects() {
     return [
+      { source: '/astrologer/login', destination: '/astrologer-login', permanent: false },
+      { source: '/astrologer/register', destination: '/apply', permanent: false },
+      { source: '/astrologer/apply', destination: '/apply', permanent: false },
       { source: '/services/free-horoscope', destination: '/services/free-janam-kundli', permanent: false },
       { source: '/remedies/free-horoscope', destination: '/services/free-janam-kundli', permanent: false },
       { source: '/remedies/free-janam-kundli', destination: '/services/free-janam-kundli', permanent: false },

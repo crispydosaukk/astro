@@ -77,7 +77,53 @@ export function buildAllInOneStatusSms(params: {
 }
 
 /**
- * Normalizes an Indian or international mobile number to standard MSG91 format (e.g. 919876543210)
+ * Extracts normalized digit variants (full digits, stripped common dial-code,
+ * and trunk-'0'-stripped local forms) so international numbers like +44 07595021150
+ * and 8/9-digit local numbers match reliably without false positives.
+ */
+export function getPhoneDigitVariants(rawPhone: string): string[] {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return [];
+  const variants = new Set<string>([digits]);
+
+  const withoutLeadingZeros = digits.replace(/^0+/, '');
+  if (withoutLeadingZeros.length >= 7) variants.add(withoutLeadingZeros);
+
+  const dialCodes = ['971', '966', '977', '880', '94', '91', '44', '65', '60', '61', '64', '92', '27', '33', '49', '39', '34', '31', '353', '41', '1'];
+  for (const code of dialCodes) {
+    if (digits.startsWith(code) && digits.length - code.length >= 7) {
+      const rest = digits.slice(code.length);
+      variants.add(rest);
+      const restNoZero = rest.replace(/^0+/, '');
+      if (restNoZero.length >= 7) {
+        variants.add(restNoZero);
+        variants.add(code + restNoZero);
+      }
+    }
+  }
+
+  if (digits.length > 10) {
+    variants.add(digits.slice(-10));
+  }
+
+  return Array.from(variants).filter((v) => v.length >= 7);
+}
+
+export function phonesMatch(storedPhone: any, inputPhone: string): boolean {
+  const inputVariants = getPhoneDigitVariants(inputPhone);
+  if (inputVariants.length === 0) return false;
+  const storedVariants = new Set(getPhoneDigitVariants(String(storedPhone || '')));
+  if (storedVariants.size === 0) return false;
+  return inputVariants.some((v) => storedVariants.has(v));
+}
+
+export function getCanonicalOtpKey(rawPhone: string): string {
+  const normalized = normalizePhoneNumber(rawPhone);
+  return normalized.slice(-12) || rawPhone.replace(/\D/g, '');
+}
+
+/**
+ * Normalizes an Indian or international mobile number to standard MSG91 format (e.g. 919876543210, 447595021150)
  */
 export function normalizePhoneNumber(rawPhone: string): string {
   let digits = String(rawPhone || '').replace(/\D/g, '');
@@ -86,6 +132,11 @@ export function normalizePhoneNumber(rawPhone: string): string {
     digits = `91${digits}`;
   } else if (digits.length === 11 && digits.startsWith('0')) {
     digits = `91${digits.substring(1)}`;
+  } else if (digits.startsWith('440') && digits.length === 13) {
+    // UK trunk '0' entered after +44 (e.g. +44 07595021150 -> 447595021150)
+    digits = `44${digits.slice(3)}`;
+  } else if (digits.startsWith('910') && digits.length === 13) {
+    digits = `91${digits.slice(3)}`;
   }
 
   return digits;

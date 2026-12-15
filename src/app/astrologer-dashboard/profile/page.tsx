@@ -22,12 +22,14 @@ import {
   FileText,
   Star,
 } from 'lucide-react';
-import { auth, db } from '@/lib/firebase/config';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { db } from '@/lib/firebase/config';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { logAuditEvent } from '@/lib/auditLogService';
+import { useAstrologerSession } from '@/lib/useAstrologerSession';
 
 export default function ProfilePage() {
+  const { astrologerId, astrologerName, astrologerEmail, ready } = useAstrologerSession();
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -49,18 +51,35 @@ export default function ProfilePage() {
   const [amount, setAmount] = useState('');
 
   useEffect(() => {
+    if (!ready) return;
+    if (!astrologerId) {
+      setLoading(false);
+      return;
+    }
     const fetchProfile = async () => {
-      const user = auth.currentUser;
-      if (user) {
-        const docRef = doc(db, 'astrologers', user.uid);
-        const docSnap = await getDoc(docRef);
+      try {
+        let docRef = doc(db, 'astrologers', astrologerId);
+        let docSnap = await getDoc(docRef);
+        if (!docSnap.exists()) {
+          docSnap = await getDoc(doc(db, 'candidates', astrologerId));
+        }
         if (docSnap.exists()) {
           const data = docSnap.data();
           setProfile(data);
           setAmount(data.amount || '0');
           setExperience(data.experienceYears || data.experience || '');
-          setSkills(data.skills || 'Vedic Astrology');
-          setLanguages(data.languages || 'English, Hindi');
+          setSkills(
+            Array.isArray(data.skills)
+              ? data.skills.join(', ')
+              : Array.isArray(data.specialisations)
+              ? data.specialisations.join(', ')
+              : data.skills || data.specialisation || 'Vedic Astrology'
+          );
+          setLanguages(
+            Array.isArray(data.languages)
+              ? data.languages.join(', ')
+              : data.languages || 'English, Hindi'
+          );
           setCity(data.city || 'Varanasi, India');
           setBio(
             data.bio ||
@@ -81,17 +100,20 @@ export default function ProfilePage() {
           setPhoneType(data.phoneType || 'Android');
           setDob(data.dob || '1985-05-15');
         }
+      } catch (err) {
+        console.warn('Error loading astrologer profile:', err);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
     fetchProfile();
-  }, []);
+  }, [astrologerId, ready]);
 
   const handleSave = async () => {
-    if (!auth.currentUser) return;
+    if (!astrologerId) return;
     setIsSaving(true);
     try {
-      const docRef = doc(db, 'astrologers', auth.currentUser.uid);
+      const docRef = doc(db, 'astrologers', astrologerId);
       const isNewImage = localPreview && localPreview.startsWith('data:image');
 
       const updatedFields = {
@@ -114,18 +136,18 @@ export default function ProfilePage() {
         ...(isNewImage && { profileImageUrl: localPreview }),
       };
 
-      await updateDoc(docRef, updatedFields);
+      await setDoc(docRef, updatedFields, { merge: true });
 
       logAuditEvent({
-        actorName: profile?.name || auth.currentUser.displayName || 'Astrologer',
-        actorEmail: auth.currentUser.email || '',
+        actorName: profile?.name || astrologerName || 'Astrologer',
+        actorEmail: profile?.email || astrologerEmail || '',
         actorRole: 'Astrologer',
         source: 'Astrologer Dashboard (Web)',
         module: 'Profile Settings',
         category: 'astrologer',
         action: 'ASTROLOGER_PROFILE_SAVED',
-        entity: `Astrologer: ${profile?.name || auth.currentUser.uid}`,
-        entityId: auth.currentUser.uid,
+        entity: `Astrologer: ${profile?.name || astrologerId}`,
+        entityId: astrologerId,
         newValue: `${city || 'India'} · ${experience || 0} yrs`,
         details: `Updated astrologer web profile (experience, skills, languages, city, bio, certifications).`,
         severity: 'info',

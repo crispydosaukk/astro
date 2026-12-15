@@ -5,7 +5,7 @@ import { MessageSquare, Phone, Check, X, Clock, Video, VideoIcon } from 'lucide-
 import { toast } from 'sonner';
 import { db } from '@/lib/firebase/config';
 import { collection, query, where, onSnapshot, doc, updateDoc, setDoc, orderBy } from 'firebase/firestore';
-import { useUserData } from '@/lib/useUserData';
+import { useAstrologerSession } from '@/lib/useAstrologerSession';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { formatDistanceToNow } from 'date-fns';
 import { useRouter } from 'next/navigation';
@@ -13,18 +13,22 @@ import { logAuditEvent } from '@/lib/auditLogService';
 
 export default function ConsultationsPage() {
   const router = useRouter();
-  const { user } = useUserData();
+  const { astrologerId, astrologerName, astrologerEmail, ready } = useAstrologerSession();
   const { formatPrice } = useCurrency();
   const [activeTab, setActiveTab] = useState<'requests' | 'active' | 'history'>('requests');
   const [consultations, setConsultations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!ready) return;
+    if (!astrologerId) {
+      setLoading(false);
+      return;
+    }
 
     const q = query(
       collection(db, 'consultations'),
-      where('astrologerId', '==', user.uid)
+      where('astrologerId', '==', astrologerId)
       // Note: We avoid orderBy here if no index exists, we can sort in memory.
     );
 
@@ -49,7 +53,7 @@ export default function ConsultationsPage() {
     );
 
     return () => unsubscribe();
-  }, [user]);
+  }, [astrologerId, ready]);
 
   const requests = consultations.filter((c) => c.status === 'pending');
   const activeSessions = consultations.filter((c) => c.status === 'active');
@@ -84,8 +88,8 @@ export default function ConsultationsPage() {
       const docRef = doc(db, 'consultations', id);
       await updateDoc(docRef, { status: 'declined' });
       logAuditEvent({
-        actorName: user?.displayName || 'Astrologer',
-        actorEmail: user?.email || '',
+        actorName: astrologerName || 'Astrologer',
+        actorEmail: astrologerEmail || '',
         actorRole: 'Astrologer',
         source: 'Astrologer Dashboard (Web)',
         module: 'Consultations',
@@ -306,8 +310,8 @@ export default function ConsultationsPage() {
                             }
                             toast.success('Consultation ended successfully.');
                             logAuditEvent({
-                              actorName: user?.displayName || 'Astrologer',
-                              actorEmail: user?.email || '',
+                              actorName: astrologerName || 'Astrologer',
+                              actorEmail: astrologerEmail || '',
                               actorRole: 'Astrologer',
                               source: 'Astrologer Dashboard (Web)',
                               module: 'Consultations',
@@ -371,7 +375,12 @@ export default function ConsultationsPage() {
                         <div className="flex justify-between text-sm">
                           <span className="text-muted-foreground">Earnings:</span>
                           <span className="font-semibold text-foreground">
-                            {hist.status === 'completed' ? formatPrice(hist.price) : '0'}
+                            {hist.status === 'completed'
+                              ? formatPrice(
+                                  Number(hist.totalBilledAmount || hist.totalAmount || hist.amount) ||
+                                    Number(hist.price || 25) * Number(hist.durationMinutes || hist.duration || 5)
+                                )
+                              : formatPrice(0)}
                           </span>
                         </div>
                       </div>

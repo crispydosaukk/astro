@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
-import { normalizePhoneNumber } from '@/lib/smsSender';
+import { normalizePhoneNumber, phonesMatch, getCanonicalOtpKey } from '@/lib/smsSender';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,23 +27,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const last10 = rawDigits.slice(-10);
     const cleanPhone = normalizePhoneNumber(String(phone));
+    const otpDocKey = getCanonicalOtpKey(String(phone));
+    const last10 = cleanPhone.slice(-10);
     const formattedPhone = '+' + cleanPhone;
 
     const authKey = process.env.MSG91_AUTH_KEY;
     let isOtpValid = false;
-    const otpDocRef = adminDb.collection(OTP_COLLECTION).doc(last10);
+    const otpDocRef = adminDb.collection(OTP_COLLECTION).doc(otpDocKey);
+    const legacyOtpDocRef = otpDocKey !== last10 ? adminDb.collection(OTP_COLLECTION).doc(last10) : null;
+    let matchedOtpRef: FirebaseFirestore.DocumentReference | null = null;
 
     // 1. Verify against Firestore server-issued OTP first (covers both SMS & backup Email OTP)
     try {
-      const otpSnap = await otpDocRef.get();
+      let otpSnap = await otpDocRef.get();
+      if (otpSnap.exists) {
+        matchedOtpRef = otpDocRef;
+      } else if (legacyOtpDocRef) {
+        const legacySnap = await legacyOtpDocRef.get();
+        if (legacySnap.exists) {
+          otpSnap = legacySnap;
+          matchedOtpRef = legacyOtpDocRef;
+        }
+      }
       if (otpSnap.exists) {
         const otpRecord = otpSnap.data();
         const isNotExpired = Number(otpRecord?.expiresAt || 0) > Date.now();
         if (otpRecord?.otp && String(otpRecord.otp) === cleanOtp && isNotExpired) {
           isOtpValid = true;
-          await otpDocRef.delete().catch(() => {});
         }
       }
     } catch (storeErr) {
@@ -119,8 +130,7 @@ export async function POST(req: NextRequest) {
         const astSnap = await adminDb.collection('astrologers').get();
         for (const doc of astSnap.docs) {
           const d = doc.data();
-          const dPhone = String(d.phone || d.whatsapp || '').replace(/\D/g, '');
-          if (dPhone.endsWith(last10)) {
+          if (phonesMatch(d.phone || d.whatsapp || d.mobile || '', String(phone))) {
             astProfileData = { id: doc.id, ...d };
             targetAstrologerId = doc.id;
             break;
@@ -134,8 +144,7 @@ export async function POST(req: NextRequest) {
         const candSnap = await adminDb.collection('candidates').get();
         for (const doc of candSnap.docs) {
           const d = doc.data();
-          const dPhone = String(d.phone || d.whatsapp || d.applicationData?.phone || '').replace(/\D/g, '');
-          if (dPhone.endsWith(last10) || (targetAstrologerId && doc.id === targetAstrologerId)) {
+          if (phonesMatch(d.phone || d.whatsapp || d.applicationData?.phone || '', String(phone)) || (targetAstrologerId && doc.id === targetAstrologerId)) {
             candProfileData = { id: doc.id, ...d };
             if (!targetAstrologerId) targetAstrologerId = doc.id;
             break;
@@ -259,6 +268,11 @@ export async function POST(req: NextRequest) {
       }
     } catch (syncErr) {
       console.warn('Astrologer collection sync error:', syncErr);
+    }
+
+    // Only consume server-side OTP after verification, restriction, and DB sync succeed
+    if (matchedOtpRef) {
+      await matchedOtpRef.delete().catch(() => {});
     }
 
     return NextResponse.json({
