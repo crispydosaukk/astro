@@ -280,20 +280,21 @@ export default function AstrologerDetailPage({ params }: { params: Promise<{ id:
   const [loading, setLoading] = useState(true);
 
   React.useEffect(() => {
-    const fetchAstrologer = async () => {
-      try {
-        const docRef = doc(db, 'astrologers', id);
-        const docSnap = await getDoc(docRef);
+    const docRef = doc(db, 'astrologers', id);
+    const unsub = onSnapshot(
+      docRef,
+      (docSnap) => {
         if (docSnap.exists()) {
           setDbAstrologer({ id: docSnap.id, ...docSnap.data() });
         }
-      } catch (error) {
-        console.error('Error fetching astrologer:', error);
-      } finally {
+        setLoading(false);
+      },
+      (error) => {
+        console.error('Error watching astrologer:', error);
         setLoading(false);
       }
-    };
-    fetchAstrologer();
+    );
+    return () => unsub();
   }, [id]);
 
   const fallbackData = astrologersData[id] || astrologersData['ast-001'];
@@ -303,12 +304,22 @@ export default function AstrologerDetailPage({ params }: { params: Promise<{ id:
     const certs = Array.isArray(dbAstrologer.certifications)
       ? dbAstrologer.certifications
       : dbAstrologer.certifications
-        ? dbAstrologer.certifications.split(',').map((c: string) => c.trim())
-        : fallbackData.certifications;
+        ? String(dbAstrologer.certifications).split(',').map((c: string) => c.trim()).filter(Boolean)
+        : [];
 
-    const skillsList = dbAstrologer.skills
-      ? dbAstrologer.skills.split(',').map((s: string) => s.trim())
-      : fallbackData.specialty;
+    const skillsList = Array.isArray(dbAstrologer.skills)
+      ? dbAstrologer.skills
+      : dbAstrologer.skills
+        ? String(dbAstrologer.skills).split(',').map((s: string) => s.trim()).filter(Boolean)
+        : Array.isArray(dbAstrologer.specialisations)
+          ? dbAstrologer.specialisations
+          : ['Vedic Astrology'];
+
+    const langsList = Array.isArray(dbAstrologer.languages)
+      ? dbAstrologer.languages
+      : dbAstrologer.languages
+        ? String(dbAstrologer.languages).split(',').map((s: string) => s.trim()).filter(Boolean)
+        : ['English', 'Hindi'];
 
     // Generate dynamic expertise bars based on skills
     const dynamicExpertise = skillsList.map((skill: string, idx: number) => ({
@@ -316,32 +327,62 @@ export default function AstrologerDetailPage({ params }: { params: Promise<{ id:
       level: Math.max(80, 98 - idx * 3),
     }));
 
+    const isBlocked =
+      dbAstrologer.isSuspended === true ||
+      dbAstrologer.isActive === false ||
+      dbAstrologer.dashboardDisabled === true;
+    const resolvedStatus: 'online' | 'offline' =
+      !isBlocked && Boolean(dbAstrologer.isOnline) ? 'online' : 'offline';
+
+    const resolvedName = String(dbAstrologer.name || 'Verified Astrologer').trim();
+
     return {
       ...fallbackData,
-      name: dbAstrologer.name || fallbackData.name,
-      location: dbAstrologer.city || dbAstrologer.location || fallbackData.location,
+      id: String(dbAstrologer.id || id),
+      name: resolvedName,
+      status: resolvedStatus,
+      location: dbAstrologer.city || dbAstrologer.location || 'India',
       experience:
-        Number(dbAstrologer.experienceYears || dbAstrologer.experience) || fallbackData.experience,
-      rating: Number(dbAstrologer.rating) || fallbackData.rating,
-      reviews: Number(dbAstrologer.reviewsCount || dbAstrologer.reviews) || fallbackData.reviews,
-      pricePerMin: Number(dbAstrologer.amount) || fallbackData.pricePerMin,
+        Number(dbAstrologer.experienceYears) ||
+        (typeof dbAstrologer.experience === 'string'
+          ? Number(dbAstrologer.experience.replace(/[^0-9]/g, ''))
+          : Number(dbAstrologer.experience)) ||
+        5,
+      rating: Number(dbAstrologer.rating) || 4.9,
+      reviews: Number(dbAstrologer.reviewsCount || dbAstrologer.reviews) || 0,
+      pricePerMin:
+        Number(
+          dbAstrologer.amount ||
+            dbAstrologer.pricePerMin ||
+            dbAstrologer.pricePerMinute ||
+            dbAstrologer.price
+        ) || fallbackData.pricePerMin,
       specialty: skillsList,
-      image: dbAstrologer.profileImageUrl || dbAstrologer.avatar || fallbackData.image,
-      consultations: Number(dbAstrologer.consultations) || fallbackData.consultations,
-      badge: dbAstrologer.badge !== undefined ? dbAstrologer.badge : fallbackData.badge,
-      about: dbAstrologer.bio || dbAstrologer.about || fallbackData.about,
-      education: dbAstrologer.education || fallbackData.education,
+      image:
+        dbAstrologer.profileImageUrl ||
+        dbAstrologer.photoURL ||
+        dbAstrologer.avatar ||
+        dbAstrologer.imageUrl ||
+        `https://ui-avatars.com/api/?name=${encodeURIComponent(resolvedName)}&background=713B32&color=fff&size=400`,
+      consultations:
+        Number(dbAstrologer.totalConsultations || dbAstrologer.consultations || dbAstrologer.consultationsCount) || 0,
+      badge:
+        dbAstrologer.badge !== undefined
+          ? dbAstrologer.badge
+          : String(dbAstrologer.status || '').toLowerCase() === 'probation'
+            ? 'PROBATION'
+            : 'VERIFIED',
+      about:
+        dbAstrologer.bio ||
+        dbAstrologer.about ||
+        `${resolvedName} is a verified Vedic Astrologer offering personalized astrological guidance.`,
+      education: dbAstrologer.education || 'Vedic Jyotish Certification',
       certifications: certs,
-      languages: dbAstrologer.languages
-        ? dbAstrologer.languages.split(',').map((s: string) => s.trim())
-        : fallbackData.languages,
+      languages: langsList,
       expertise: dynamicExpertise.length > 0 ? dynamicExpertise : fallbackData.expertise,
-      reviewsList:
-        Array.isArray(dbAstrologer.reviewsList) && dbAstrologer.reviewsList.length > 0
-          ? dbAstrologer.reviewsList
-          : fallbackData.reviewsList,
+      reviewsList: Array.isArray(dbAstrologer.reviewsList) ? dbAstrologer.reviewsList : [],
     };
-  }, [dbAstrologer, fallbackData]);
+  }, [dbAstrologer, fallbackData, id]);
 
   const { currencyCode, currencySymbol, formatPrice, convertPrice } = useCurrency();
   const [consultationType, setConsultationType] = useState<'video' | 'call'>('video');

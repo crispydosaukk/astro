@@ -10,6 +10,7 @@ import {
   User,
   X,
   Eye,
+  Star,
   Calendar,
   Sparkles,
   ShieldCheck,
@@ -88,6 +89,17 @@ export default function CallPage() {
   const [activeConsultationId, setActiveConsultationId] = useState<string | null>(null);
   const [isCustomerRole, setIsCustomerRole] = useState(false);
   const [isAstrologerRoleState, setIsAstrologerRoleState] = useState<boolean | null>(null);
+  const [consultAstrologerId, setConsultAstrologerId] = useState<string>('');
+  const [consultAstrologerName, setConsultAstrologerName] = useState<string>('Astrologer');
+  const [consultServiceType, setConsultServiceType] = useState<'Voice Call' | 'Video Call'>('Voice Call');
+  const [postCallComplete, setPostCallComplete] = useState<{
+    endedBy: string;
+    durationSecs: number;
+  } | null>(null);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState<string>('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState<boolean>(false);
+  const callStartedAtMsRef = useRef<number>(Date.now());
 
   // In-Call Customer Profile & Reports State (For Astrologers)
   const [targetCustomerId, setTargetCustomerId] = useState<string | null>(null);
@@ -153,7 +165,16 @@ export default function CallPage() {
                       window.location.href.includes('astrologer') ||
                       userData?.role === 'astrologer'
                   ));
-          router.push(isAstrologer ? '/astrologer-dashboard' : '/');
+          if (isAstrologer) {
+            router.push('/astrologer-dashboard');
+          } else {
+            if (docData.astrologerId) setConsultAstrologerId(String(docData.astrologerId));
+            if (docData.astrologerName) setConsultAstrologerName(String(docData.astrologerName));
+            const callTypeLower = String(docData.type || '').toLowerCase();
+            setConsultServiceType(callTypeLower === 'video' ? 'Video Call' : 'Voice Call');
+            const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+            setPostCallComplete((prev) => prev || { endedBy: endedByRole || 'astrologer', durationSecs: elapsed });
+          }
         }
       }
     });
@@ -248,6 +269,7 @@ export default function CallPage() {
           containerRef.current.innerHTML = '';
         }
         setRtcAudioOnly(isAudioCall);
+        callStartedAtMsRef.current = acceptedAtMsRef.current || Date.now();
         setUseWebRtcFallback(true);
         isJoinedRef.current = true;
         setIsJoined(true);
@@ -327,6 +349,13 @@ export default function CallPage() {
         setIsAstrologerRoleState(resolvedAstrologerRole);
         setTargetCustomerId(cId);
         setRtcAudioOnly(isAudioCall);
+        callStartedAtMsRef.current = acceptedAtMsRef.current || Date.now();
+        if (!querySnapshot.empty) {
+          const d = querySnapshot.docs[0].data();
+          if (d?.astrologerId) setConsultAstrologerId(String(d.astrologerId));
+          if (d?.astrologerName) setConsultAstrologerName(String(d.astrologerName));
+          setConsultServiceType(isAudioCall ? 'Voice Call' : 'Video Call');
+        }
         setRtcUserName(
           paramName ||
             (resolvedAstrologerRole ? astroSessionName : '') ||
@@ -483,7 +512,8 @@ export default function CallPage() {
             if (isAstrologer) {
               router.push('/astrologer-dashboard');
             } else {
-              router.push('/');
+              const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+              setPostCallComplete((prev) => prev || { endedBy: localRole, durationSecs: elapsed });
             }
           },
         });
@@ -748,12 +778,21 @@ export default function CallPage() {
         (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
         return;
       }
+      try {
+        (window as any).__apSendRtcEnd?.();
+        (window as any).__apStopCallAudio?.();
+      } catch {}
       toast.info('Time limit completed. Your call session has ended.');
       const isAstrologer =
         paramRole === 'astrologer' ||
         window.location.href.includes('astrologer') ||
         userData?.role === 'astrologer';
-      router.push(isAstrologer ? '/astrologer-dashboard' : '/');
+      if (isAstrologer) {
+        router.push('/astrologer-dashboard');
+      } else {
+        const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+        setPostCallComplete((prev) => prev || { endedBy: 'system', durationSecs: elapsed });
+      }
     };
 
     const timer = setInterval(() => {
@@ -782,8 +821,19 @@ export default function CallPage() {
         });
 
         if (res.status === 402) {
+          if (roomID) {
+            setDoc(
+              doc(db, 'webrtc_rooms', String(roomID)),
+              { status: 'ended', endedBy: 'system', endedAt: new Date().toISOString() },
+              { merge: true }
+            ).catch(() => {});
+          }
           const docRef = doc(db, 'consultations', activeConsultationId);
           await updateDoc(docRef, { status: 'completed', endedBy: 'system' }).catch(console.error);
+          try {
+            (window as any).__apSendRtcEnd?.();
+            (window as any).__apStopCallAudio?.();
+          } catch {}
           if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
             (window as any).ReactNativeWebView.postMessage(
               JSON.stringify({ type: 'CALL_ENDED', endedBy: 'system' })
@@ -795,7 +845,12 @@ export default function CallPage() {
             paramRole === 'astrologer' ||
             window.location.href.includes('astrologer') ||
             userData?.role === 'astrologer';
-          router.push(isAstrologer ? '/astrologer-dashboard' : '/');
+          if (isAstrologer) {
+            router.push('/astrologer-dashboard');
+          } else {
+            const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+            setPostCallComplete((prev) => prev || { endedBy: 'system', durationSecs: elapsed });
+          }
         }
       } catch (e) {
         console.error('Failed to deduct minute', e);
@@ -915,6 +970,7 @@ export default function CallPage() {
               endedLocallyRef.current = true;
               const localRole = isAstrologerUser ? 'astrologer' : 'customer';
               try {
+                (window as any).__apSendRtcEnd?.();
                 (window as any).__apStopCallAudio?.();
               } catch {}
               if (activeConsultationId) {
@@ -942,7 +998,12 @@ export default function CallPage() {
                 );
                 return;
               }
-              router.push(isAstrologerUser ? '/astrologer-dashboard' : '/');
+              if (isAstrologerUser) {
+                router.push('/astrologer-dashboard');
+              } else {
+                const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+                setPostCallComplete({ endedBy: localRole, durationSecs: elapsed });
+              }
             }}
             className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-full transition-colors cursor-pointer"
           >
@@ -974,7 +1035,12 @@ export default function CallPage() {
                   ? 'Customer ended the consultation call.'
                   : 'The consultation call has ended.'
               );
-              router.push(isAstrologerUser ? '/astrologer-dashboard' : '/');
+              if (isAstrologerUser) {
+                router.push('/astrologer-dashboard');
+              } else {
+                const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+                setPostCallComplete((prev) => prev || { endedBy: endedBy || 'astrologer', durationSecs: elapsed });
+              }
             }}
             onEndCall={async () => {
               endedLocallyRef.current = true;
@@ -989,13 +1055,25 @@ export default function CallPage() {
                   });
                 } catch {}
               }
+              try {
+                await setDoc(
+                  doc(db, 'webrtc_rooms', String(roomID)),
+                  { status: 'ended', endedBy: localRole, endedAt: new Date().toISOString() },
+                  { merge: true }
+                );
+              } catch {}
               if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
                 (window as any).ReactNativeWebView.postMessage(
                   JSON.stringify({ type: 'CALL_ENDED', endedBy: localRole })
                 );
                 return;
               }
-              router.push(isAstrologerUser ? '/astrologer-dashboard' : '/');
+              if (isAstrologerUser) {
+                router.push('/astrologer-dashboard');
+              } else {
+                const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+                setPostCallComplete((prev) => prev || { endedBy: localRole, durationSecs: elapsed });
+              }
             }}
           />
         </div>
@@ -1474,6 +1552,109 @@ export default function CallPage() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Post-Call Review & Return to Astrologer Profile Modal (Customer Web Flow Parity) */}
+      {postCallComplete && !isAstrologerUser && !isEmbedMode && (
+        <div className="fixed inset-0 z-[100001] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-3xl bg-[#141721] border border-[#C9952B]/40 p-6 shadow-2xl space-y-5 text-white">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 mx-auto rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400">
+                <ShieldCheck size={28} />
+              </div>
+              <h2 className="text-xl font-bold">Consultation Completed</h2>
+              <p className="text-xs text-white/70">
+                Session with <span className="text-[#F6D075] font-semibold">{consultAstrologerName}</span> ·{' '}
+                {Math.floor(postCallComplete.durationSecs / 60)
+                  .toString()
+                  .padStart(2, '0')}
+                :{(postCallComplete.durationSecs % 60).toString().padStart(2, '0')} mins
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+              <p className="text-xs font-semibold text-center text-white/90">
+                Rate Your Consultation Experience
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                {[1, 2, 3, 4, 5].map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setReviewRating(s)}
+                    className="p-1.5 rounded-lg hover:bg-white/10 transition-transform active:scale-95 cursor-pointer"
+                    aria-label={`Rate ${s} stars`}
+                  >
+                    <Star
+                      size={26}
+                      className={s <= reviewRating ? 'text-[#F6D075]' : 'text-white/25'}
+                      fill={s <= reviewRating ? '#F6D075' : 'none'}
+                    />
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                rows={3}
+                placeholder={`Share your feedback about ${consultAstrologerName}...`}
+                className="w-full rounded-xl bg-black/40 border border-white/15 px-3 py-2.5 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#C9952B]"
+              />
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                disabled={isSubmittingReview}
+                onClick={async () => {
+                  setIsSubmittingReview(true);
+                  try {
+                    await fetch('/api/app-dynamic/reviews', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        astrologerId: consultAstrologerId || 'astrologer',
+                        astrologerName: consultAstrologerName,
+                        customerId: user?.uid || '',
+                        customerName: userData?.name || user?.displayName || 'Customer',
+                        rating: reviewRating,
+                        reviewText: reviewComment.trim() || 'Great Vedic consultation!',
+                        serviceType: consultServiceType,
+                      }),
+                    });
+                    toast.success('Thank you! Your review has been submitted.');
+                  } catch {
+                    // Non-fatal
+                  } finally {
+                    setIsSubmittingReview(false);
+                    router.push(
+                      consultAstrologerId
+                        ? `/astrologer/${consultAstrologerId}`
+                        : '/talk-to-astrologer'
+                    );
+                  }
+                }}
+                className="w-full py-3 rounded-xl font-bold text-sm gold-gradient-bg text-[#1c1917] hover:opacity-95 disabled:opacity-60 transition-all cursor-pointer"
+              >
+                {isSubmittingReview ? 'Submitting Review...' : 'Submit Review & View Astrologer'}
+              </button>
+              <button
+                type="button"
+                disabled={isSubmittingReview}
+                onClick={() =>
+                  router.push(
+                    consultAstrologerId
+                      ? `/astrologer/${consultAstrologerId}`
+                      : '/talk-to-astrologer'
+                  )
+                }
+                className="w-full py-2.5 rounded-xl text-xs font-semibold text-white/75 bg-white/5 hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
+              >
+                Skip &amp; Return to Astrologer Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

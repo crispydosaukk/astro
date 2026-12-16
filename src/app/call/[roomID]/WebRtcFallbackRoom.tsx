@@ -5,6 +5,7 @@ import { Mic, MicOff, Video, VideoOff, PhoneOff, RefreshCw } from 'lucide-react'
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   setDoc,
@@ -22,19 +23,33 @@ interface WebRtcFallbackRoomProps {
   onPeerEnded?: (endedBy?: string) => void;
 }
 
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun3.l.google.com:19302' },
-    { urls: 'stun:stun4.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ],
-  iceCandidatePoolSize: 4,
-  bundlePolicy: 'max-bundle',
-  rtcpMuxPolicy: 'require',
-};
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
+  { urls: 'stun:stun4.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+async function fetchDynamicIceConfig(): Promise<RTCConfiguration> {
+  let iceServers = [...DEFAULT_ICE_SERVERS];
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'general'));
+    const rawIce = snap.exists() ? snap.data()?.webrtcIceServers : null;
+    const parsed =
+      typeof rawIce === 'string' ? JSON.parse(rawIce) : Array.isArray(rawIce) ? rawIce : null;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      iceServers = [...parsed, ...DEFAULT_ICE_SERVERS];
+    }
+  } catch {}
+  return {
+    iceServers,
+    iceCandidatePoolSize: 4,
+    bundlePolicy: 'max-bundle',
+    rtcpMuxPolicy: 'require',
+  };
+}
 
 export default function WebRtcFallbackRoom({
   roomID,
@@ -59,6 +74,7 @@ export default function WebRtcFallbackRoom({
   const [camOff, setCamOff] = useState(isAudioCall);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [audioUnlockNeeded, setAudioUnlockNeeded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -176,6 +192,13 @@ export default function WebRtcFallbackRoom({
 
     if (typeof window !== 'undefined') {
       (window as any).__apStopCallAudio = cleanupMedia;
+      (window as any).__apSendRtcEnd = () => {
+        try {
+          if (dataChannelRef.current?.readyState === 'open') {
+            dataChannelRef.current.send(JSON.stringify({ t: 'CALL_ENDED', endedBy: role }));
+          }
+        } catch {}
+      };
       window.addEventListener('pagehide', cleanupMedia);
       window.addEventListener('beforeunload', cleanupMedia);
       document.addEventListener('visibilitychange', onVisibilityChange);
@@ -209,30 +232,60 @@ export default function WebRtcFallbackRoom({
           localVideoRef.current.srcObject = stream;
         }
 
-        const pc = new RTCPeerConnection(ICE_SERVERS);
+        const rtcConfig = await fetchDynamicIceConfig();
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        const pc = new RTCPeerConnection(rtcConfig);
         pcRef.current = pc;
 
         stream.getTracks().forEach((track) => {
           pc.addTrack(track, stream);
         });
 
+        const attemptPlayMedia = () => {
+          if (audioKeepAliveCtx && audioKeepAliveCtx.state === 'suspended') {
+            audioKeepAliveCtx.resume().catch(() => {});
+          }
+          const targetEl = !isAudioCall ? remoteVideoRef.current : remoteAudioRef.current;
+          if (!targetEl || !targetEl.srcObject) return;
+          try {
+            targetEl.muted = false;
+            targetEl.volume = 1.0;
+            const playPromise = targetEl.play?.();
+            if (playPromise && typeof playPromise.then === 'function') {
+              playPromise
+                .then(() => setAudioUnlockNeeded(false))
+                .catch(() => setAudioUnlockNeeded(true));
+            }
+          } catch {
+            setAudioUnlockNeeded(true);
+          }
+        };
+
         const remoteStream = new MediaStream();
         pc.ontrack = (event) => {
           const addUnique = (t: MediaStreamTrack) => {
+            if (t.kind === 'audio') t.enabled = true;
             if (!remoteStream.getTracks().some((rt) => rt.id === t.id)) {
               remoteStream.addTrack(t);
             }
           };
           event.streams.forEach((s) => s.getTracks().forEach(addUnique));
           if (event.track) addUnique(event.track);
-          if (remoteVideoRef.current) {
+          if (!isAudioCall && remoteVideoRef.current) {
+            if (remoteAudioRef.current) {
+              remoteAudioRef.current.muted = true;
+              remoteAudioRef.current.pause?.();
+              remoteAudioRef.current.srcObject = null;
+            }
             remoteVideoRef.current.srcObject = remoteStream;
-            remoteVideoRef.current.play?.().catch(() => {});
-          }
-          if (remoteAudioRef.current) {
+          } else if (remoteAudioRef.current) {
             remoteAudioRef.current.srcObject = remoteStream;
-            remoteAudioRef.current.play?.().catch(() => {});
           }
+          attemptPlayMedia();
           setPeerConnected(true);
           setStatusText('Connected');
         };
@@ -385,6 +438,16 @@ export default function WebRtcFallbackRoom({
         };
 
         if (role === 'customer') {
+          try {
+            const existingSnap = await getDoc(roomRef);
+            if (existingSnap.exists()) {
+              const ex = existingSnap.data();
+              if (ex?.status === 'ended' && ex?.endedBy !== role) {
+                handlePeerDisconnect(ex.endedBy);
+                return;
+              }
+            }
+          } catch {}
           offerEpoch = Date.now();
           setStatusText('Waiting for astrologer to join room...');
           const offer = await pc.createOffer({
@@ -532,6 +595,9 @@ export default function WebRtcFallbackRoom({
         window.removeEventListener('pagehide', cleanupMedia);
         window.removeEventListener('beforeunload', cleanupMedia);
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        if ((window as any).__apSendRtcEnd) {
+          delete (window as any).__apSendRtcEnd;
+        }
       }
       cleanupMedia();
     };
@@ -573,9 +639,37 @@ export default function WebRtcFallbackRoom({
     } catch {}
   };
 
+  const handleUnlockAudio = () => {
+    const targetEl = !isAudioCall ? remoteVideoRef.current : remoteAudioRef.current;
+    if (!targetEl) return;
+    try {
+      targetEl.muted = false;
+      targetEl.volume = 1.0;
+      const p = targetEl.play?.();
+      if (p && typeof p.then === 'function') {
+        p.then(() => setAudioUnlockNeeded(false)).catch(() => {});
+      } else {
+        setAudioUnlockNeeded(false);
+      }
+    } catch {}
+  };
+
   return (
-    <div className="relative w-full h-full bg-[#060B16] flex flex-col items-center justify-center overflow-hidden">
+    <div
+      onClick={audioUnlockNeeded ? handleUnlockAudio : undefined}
+      className="relative w-full h-full bg-[#060B16] flex flex-col items-center justify-center overflow-hidden"
+    >
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
+      {audioUnlockNeeded && (
+        <button
+          type="button"
+          onClick={handleUnlockAudio}
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-[#C9952B] text-black text-xs font-extrabold shadow-lg cursor-pointer"
+        >
+          Tap to Enable Call Audio
+        </button>
+      )}
 
       {!isAudioCall && (
         <video

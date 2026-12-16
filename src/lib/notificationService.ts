@@ -101,6 +101,7 @@ export interface PushTokenRecord {
   uid?: string;
   phone?: string;
   name?: string;
+  portal?: 'customer' | 'astrologer';
   expoPushToken?: string;
   nativeToken?: string;
   platform: 'ios' | 'android' | 'web';
@@ -117,6 +118,7 @@ export interface SendNotificationPayload {
   deliveryMode?: NotificationDeliveryMode;
   category: NotificationCategory;
   audience: NotificationAudience;
+  targetPortal?: 'customer' | 'astrologer';
   recipientUids?: string[];
   recipientNames?: string[];
   imageUrl?: string;
@@ -266,6 +268,8 @@ export async function registerDevicePushToken(input: {
   uid?: string;
   phone?: string;
   name?: string;
+  portal?: 'customer' | 'astrologer';
+  hasActiveAstrologerSession?: boolean;
   expoPushToken?: string;
   nativeToken?: string;
   platform: 'ios' | 'android' | 'web';
@@ -285,8 +289,20 @@ export async function registerDevicePushToken(input: {
     }
   }
 
+  const resolvedPortal: 'customer' | 'astrologer' =
+    input.portal === 'astrologer' ||
+    String(input.uid || '').startsWith('astro_')
+      ? 'astrologer'
+      : 'customer';
+
   const tokenSeed = input.expoPushToken || finalNativeToken || input.uid || `anon_${Date.now()}`;
-  const docId = sanitizeDocId(input.uid ? `${input.uid}_${input.platform}` : tokenSeed);
+  const docId = sanitizeDocId(
+    input.uid
+      ? resolvedPortal === 'astrologer'
+        ? `astro_${input.uid}_${input.platform}`
+        : `${input.uid}_${input.platform}`
+      : tokenSeed
+  );
   const nowIso = new Date().toISOString();
 
   const record: PushTokenRecord = {
@@ -294,6 +310,7 @@ export async function registerDevicePushToken(input: {
     uid: input.uid || '',
     phone: input.phone || '',
     name: input.name || '',
+    portal: resolvedPortal,
     expoPushToken: input.expoPushToken || '',
     nativeToken: finalNativeToken,
     platform: input.platform || 'ios',
@@ -304,12 +321,28 @@ export async function registerDevicePushToken(input: {
 
   await writeDoc(PUSH_TOKENS_COLLECTION, docId, record, true);
 
-  // Mirror latest push tokens onto users/{uid} when logged in
-  if (input.uid) {
+  // If a customer signs in on a device where NO astrologer session is active,
+  // automatically deactivate any stale astrologer token records holding this physical device's token.
+  if (
+    resolvedPortal === 'customer' &&
+    input.hasActiveAstrologerSession === false &&
+    (record.expoPushToken || record.nativeToken || input.nativeToken)
+  ) {
+    await unregisterDevicePushToken({
+      portal: 'astrologer',
+      expoPushToken: record.expoPushToken || undefined,
+      nativeToken: record.nativeToken || input.nativeToken || undefined,
+    }).catch(() => {});
+  }
+
+  // Mirror latest push tokens onto users/{uid} when logged into customer portal
+  if (input.uid && resolvedPortal !== 'astrologer') {
     try {
       const userPatch: Record<string, any> = {
         pushPlatform: record.platform,
         pushUpdatedAt: nowIso,
+        pushTokenActive: true,
+        lastPortal: resolvedPortal,
       };
       if (record.expoPushToken) userPatch.expoPushToken = record.expoPushToken;
       if (record.nativeToken) userPatch.fcmToken = record.nativeToken;
@@ -320,6 +353,134 @@ export async function registerDevicePushToken(input: {
   }
 
   return record;
+}
+
+export async function unregisterDevicePushToken(input: {
+  uid?: string;
+  phone?: string;
+  portal?: 'customer' | 'astrologer' | 'all';
+  expoPushToken?: string;
+  nativeToken?: string;
+}): Promise<{ deactivated: number }> {
+  const targetPortal = input.portal || 'all';
+  const targetUid = String(input.uid || '').trim();
+  const targetPhoneDigits = String(input.phone || '').replace(/\D/g, '').slice(-10);
+  const targetExpo = String(input.expoPushToken || '').trim();
+  let targetNative = String(input.nativeToken || '').trim();
+
+  if (/^[0-9a-fA-F]{64}$/.test(targetNative)) {
+    const converted = await exchangeApnsTokenForFcm(targetNative).catch(() => null);
+    if (converted) targetNative = converted;
+  }
+
+  if (!targetUid && !targetPhoneDigits && !targetExpo && !targetNative) {
+    return { deactivated: 0 };
+  }
+
+  const nowIso = new Date().toISOString();
+  const tokenDocs = await listDocs(PUSH_TOKENS_COLLECTION, 500);
+  let deactivated = 0;
+
+  for (const t of tokenDocs) {
+    if (t.active === false) continue;
+
+    const docUid = String(t.uid || '').trim();
+    const docPhoneDigits = String(t.phone || '').replace(/\D/g, '').slice(-10);
+    const docExpo = String(t.expoPushToken || '').trim();
+    const docNative = String(t.nativeToken || '').trim();
+    const docPortal: 'customer' | 'astrologer' =
+      t.portal === 'astrologer' || docUid.startsWith('astro_') || String(t.id || '').startsWith('astro_')
+        ? 'astrologer'
+        : 'customer';
+
+    if (targetPortal !== 'all' && docPortal !== targetPortal) {
+      // For astrologer cleanup by uid/token, also catch legacy un-tagged docs sharing the UID or token
+      const isExplicitAstroToken =
+        targetPortal === 'astrologer' &&
+        (Boolean(targetUid && (docUid === targetUid || docUid === `astro_${targetUid}`)) ||
+          String(t.name || '').toLowerCase() === 'astrologer');
+      if (!isExplicitAstroToken) continue;
+    }
+
+    const tokenMatches =
+      Boolean(targetExpo && docExpo && docExpo === targetExpo) ||
+      Boolean(targetNative && docNative && docNative === targetNative);
+    const accountMatches =
+      Boolean(
+        targetUid &&
+          (docUid === targetUid ||
+            docUid === `astro_${targetUid}` ||
+            (targetPhoneDigits && docUid === `astro_${targetPhoneDigits}`))
+      ) ||
+      Boolean(targetPhoneDigits && docPhoneDigits && docPhoneDigits === targetPhoneDigits);
+
+    if (tokenMatches || accountMatches) {
+      await writeDoc(
+        PUSH_TOKENS_COLLECTION,
+        t.id,
+        {
+          active: false,
+          unregisteredAt: nowIso,
+          updatedAt: nowIso,
+        },
+        true
+      ).catch(() => {});
+      deactivated += 1;
+    }
+  }
+
+  // Also clear fallback tokens on matching users/{uid} docs so sendDynamicNotification cannot fall back to stale user docs
+  const userDocs = await listDocs(USERS_COLLECTION, 500);
+  for (const u of userDocs) {
+    const uid = String(u.id || u.uid || '').trim();
+    if (!uid) continue;
+    const uPhoneDigits = String(u.phone || '').replace(/\D/g, '').slice(-10);
+    const uExpo = String(u.expoPushToken || '').trim();
+    const uFcm = String(u.fcmToken || '').trim();
+
+    const tokenMatches =
+      Boolean(targetExpo && uExpo && uExpo === targetExpo) ||
+      Boolean(targetNative && uFcm && uFcm === targetNative);
+    const uidMatches =
+      Boolean(targetUid && (uid === targetUid || uid === `astro_${targetUid}`)) ||
+      Boolean(
+        targetPortal !== 'astrologer' &&
+          targetPhoneDigits &&
+          uPhoneDigits &&
+          uPhoneDigits === targetPhoneDigits
+      );
+
+    if (tokenMatches || uidMatches) {
+      if (targetPortal === 'astrologer') {
+        await writeDoc(
+          USERS_COLLECTION,
+          uid,
+          {
+            astrologerPushActive: false,
+            ...(uid === targetUid || uid.startsWith('astro_')
+              ? { expoPushToken: '', fcmToken: '', pushTokenActive: false }
+              : {}),
+            pushUpdatedAt: nowIso,
+          },
+          true
+        ).catch(() => {});
+      } else {
+        await writeDoc(
+          USERS_COLLECTION,
+          uid,
+          {
+            expoPushToken: '',
+            fcmToken: '',
+            pushTokenActive: false,
+            pushUpdatedAt: nowIso,
+          },
+          true
+        ).catch(() => {});
+      }
+    }
+  }
+
+  return { deactivated };
 }
 
 export async function getUserNotificationPreferences(uid?: string): Promise<UserNotificationPreferences> {
@@ -591,6 +752,7 @@ async function dispatchExpoPush(
     ctaText?: string;
     category: NotificationCategory;
     actionRoute?: string;
+    targetRole?: string;
     imageUrl?: string;
     priority: NotificationPriority;
   }
@@ -622,6 +784,7 @@ async function dispatchExpoPush(
         notificationId: payload.id,
         category: payload.category,
         actionRoute: payload.actionRoute || '/notifications-screen',
+        targetRole: payload.targetRole || '',
         imageUrl: payload.imageUrl || '',
         subtitle: payload.subtitle || '',
         ctaText: payload.ctaText || '',
@@ -672,6 +835,7 @@ async function dispatchFcmPush(
     ctaText?: string;
     category: NotificationCategory;
     actionRoute?: string;
+    targetRole?: string;
     imageUrl?: string;
     priority: NotificationPriority;
   }
@@ -714,6 +878,7 @@ async function dispatchFcmPush(
             notificationId: payload.id,
             category: payload.category,
             actionRoute: payload.actionRoute || '/notifications-screen',
+            targetRole: payload.targetRole || '',
             subtitle: payload.subtitle || '',
             ctaText: payload.ctaText || '',
             imageUrl: payload.imageUrl || '',
@@ -876,6 +1041,8 @@ export async function sendDynamicNotification(
   // Tokens from app_push_tokens collection
   for (const t of tokenDocs) {
     if (t.active === false) continue;
+    if (input.targetPortal === 'astrologer' && t.portal === 'customer') continue;
+    if (input.targetPortal === 'customer' && t.portal === 'astrologer') continue;
     if (!shouldDeliverToUid(t.uid, t.phone)) continue;
 
     if (isExpoToken(t.expoPushToken)) {
@@ -894,6 +1061,10 @@ export async function sendDynamicNotification(
   // Fallback: tokens stored directly on user docs
   for (const u of userDocs) {
     const uid = String(u.id || u.uid || '');
+    if (u.pushTokenActive === false) continue;
+    if (input.targetPortal === 'astrologer' && (u.astrologerPushActive === false || u.lastPortal === 'customer')) {
+      continue;
+    }
     if (!shouldDeliverToUid(uid, u.phone)) continue;
 
     if (isExpoToken(u.expoPushToken)) {
@@ -924,6 +1095,7 @@ export async function sendDynamicNotification(
         ctaText: notification.ctaText,
         category: notification.category,
         actionRoute: notification.actionRoute,
+        targetRole: input.targetPortal || '',
         imageUrl: notification.imageUrl,
         priority,
       })
@@ -937,6 +1109,7 @@ export async function sendDynamicNotification(
         ctaText: notification.ctaText,
         category: notification.category,
         actionRoute: notification.actionRoute,
+        targetRole: input.targetPortal || '',
         imageUrl: notification.imageUrl,
         priority,
       })

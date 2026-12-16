@@ -57,11 +57,12 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Match any app_push_tokens document belonging to this astrologer by UID or last-10 phone digits
+    // Match active astrologer app_push_tokens belonging to this astrologer by UID or last-10 phone digits
     try {
       const tokensSnap = await adminDb.collection('app_push_tokens').limit(500).get();
       tokensSnap.docs.forEach((docSnap: { data: () => Record<string, any> | undefined }) => {
         const d = docSnap.data() || {};
+        if (d.active === false || d.portal === 'customer') return;
         const tokenUid = String(d.uid || '');
         const tokenPhoneDigits = String(d.phone || '').replace(/\D/g, '').slice(-10);
         if (
@@ -82,6 +83,7 @@ export async function POST(request: NextRequest) {
       ctaText: 'Accept Call',
       category: 'consultation',
       audience: 'specific',
+      targetPortal: 'astrologer',
       recipientUids: Array.from(uidCandidates),
       recipientNames: [astrologerName],
       actionRoute: consultationId
