@@ -3,7 +3,8 @@ import { adminDb } from '@/lib/firebase/admin';
 
 export async function POST(req: Request) {
   try {
-    const { consultationId } = await req.json();
+    const { consultationId, minutes } = await req.json();
+    const safeMinutes = Math.max(1, Math.min(60, Math.round(Number(minutes) || 1)));
 
     if (!consultationId) {
       return NextResponse.json({ error: 'Missing consultation ID' }, { status: 400 });
@@ -11,7 +12,7 @@ export async function POST(req: Request) {
 
     const consultationRef = adminDb.collection('consultations').doc(consultationId);
 
-    // We run a transaction to securely deduct balance
+    // We run a transaction to securely deduct balance (supports 1 or multi-minute catch-up on iOS/Android)
     let remainingBalance = 0;
 
     await adminDb.runTransaction(async (transaction: any) => {
@@ -23,10 +24,10 @@ export async function POST(req: Request) {
 
       const consultationData = consultationDoc.data();
       const customerId = consultationData?.customerId;
-      const pricePerMin = consultationData?.price || 0;
+      const pricePerMin = Number(consultationData?.price || consultationData?.ratePerMin || 0);
       const transactionId = consultationData?.transactionId;
 
-      if (!customerId || !transactionId) {
+      if (!customerId) {
         throw new Error('Invalid consultation data');
       }
 
@@ -38,33 +39,52 @@ export async function POST(req: Request) {
       }
 
       const userData = userDoc.data();
-      const currentBalance = userData?.walletBalance || 0;
+      const currentBalance = Number(userData?.walletBalance || 0);
+      const totalCharge = Number((pricePerMin * safeMinutes).toFixed(2));
 
-      if (currentBalance < pricePerMin) {
+      if (currentBalance < totalCharge) {
         throw new Error('Insufficient balance');
       }
 
       // Deduct balance
-      remainingBalance = currentBalance - pricePerMin;
+      remainingBalance = Number((currentBalance - totalCharge).toFixed(2));
       transaction.update(userRef, {
         walletBalance: remainingBalance,
       });
 
-      // Update existing wallet transaction record
-      const walletTxRef = adminDb
-        .collection('users')
-        .doc(customerId)
-        .collection('wallet_transactions')
-        .doc(transactionId);
-      const newTotalAmount = (consultationData.totalBilledAmount || pricePerMin) + pricePerMin;
+      const currentBilledMins = Number(consultationData?.billedMinutes || 1);
+      const nextBilledMins = currentBilledMins + safeMinutes;
+      const newTotalAmount = Number(((consultationData.totalBilledAmount || pricePerMin) + totalCharge).toFixed(2));
 
-      transaction.update(walletTxRef, {
-        amount: newTotalAmount,
-      });
+      if (transactionId) {
+        const walletTxRef = adminDb
+          .collection('users')
+          .doc(customerId)
+          .collection('wallet_transactions')
+          .doc(transactionId);
+        transaction.update(walletTxRef, {
+          amount: newTotalAmount,
+        });
+      } else {
+        const walletTxRef = adminDb
+          .collection('users')
+          .doc(customerId)
+          .collection('wallet_transactions')
+          .doc();
+        transaction.set(walletTxRef, {
+          amount: newTotalAmount,
+          type: 'debit',
+          status: 'completed',
+          date: new Date().toISOString(),
+          description: `Consultation with ${consultationData?.astrologerName || 'Astrologer'}`,
+          consultationId,
+        });
+        transaction.update(consultationRef, { transactionId: walletTxRef.id });
+      }
 
       // Update consultation stats
       transaction.update(consultationRef, {
-        billedMinutes: (consultationData.billedMinutes || 1) + 1,
+        billedMinutes: nextBilledMins,
         totalBilledAmount: newTotalAmount,
       });
     });

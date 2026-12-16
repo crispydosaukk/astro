@@ -64,8 +64,8 @@ function buildApprovedEmail(params: {
     'Next Steps to Go Live & Start Taking Consultations:',
     '1. Open the AstroParihar App (Astrologer Sign In) or visit https://astroparihar.com/astrologer-login',
     `2. Sign in using your registered mobile number (${displayPhone}) via OTP verification.`,
-    '3. Your account is onboarded with Offline status by default.',
-    '4. Inside your Astrologer Dashboard, toggle your availability switch from Offline to Online whenever you are ready to accept calls, chats, and consultations.',
+    '3. Your account is active and set to Online by default on both the AstroParihar App and Website.',
+    '4. Inside your Astrologer Dashboard, you can switch your Online/Offline availability anytime when you want to pause or resume calls and chats.',
     '',
     'If you need any assistance with your account or onboarding, reply to this email or write to admin@astroparihar.com.',
     '',
@@ -102,10 +102,10 @@ function buildApprovedEmail(params: {
             Enter the phone number you submitted in your application (<strong>${escapeHtml(displayPhone)}</strong>) and verify via OTP.
           </li>
           <li style="margin-bottom: 8px;">
-            Your profile starts in <strong>Offline</strong> mode by default for your convenience.
+            Your profile is <strong>Active &amp; Online by default</strong> on both the AstroParihar App and Website.
           </li>
           <li>
-            Switch your status toggle to <strong>Online</strong> inside your Astrologer Dashboard to begin receiving consultations.
+            Sign in to your Astrologer Dashboard anytime to receive calls, chats, and consultations or toggle your availability.
           </li>
         </ol>
       </div>
@@ -196,7 +196,7 @@ function buildSmsText(params: {
   const { status, name, phone } = params;
   const displayPhone = phone || 'your submitted number';
   if (status === 'approved') {
-    return `Namaste ${name} Ji, your AstroParihar Astrologer application is APPROVED! Login on the AstroParihar App or https://astroparihar.com/astrologer-login with your phone number ${displayPhone} via OTP and switch Online in your dashboard to start consultations.`;
+    return `Namaste ${name} Ji, your AstroParihar Astrologer application is APPROVED! Your profile is now Active & Online on App & Web. Login with ${displayPhone} via OTP to manage your dashboard.`;
   }
   return `Namaste ${name} Ji, thank you for applying to AstroParihar. Your application could not be approved at this stage. Please verify your KYC/credentials and sign in with ${displayPhone} or contact admin@astroparihar.com for assistance.`;
 }
@@ -287,7 +287,7 @@ export async function POST(req: Request) {
         dashboardDisabled: !isApproved,
         showOnWebsite: isApproved,
         isPublished: isApproved,
-        isOnline: false,
+        isOnline: isApproved,
         isFullTimeApproved: isApproved ? alreadyFullTime : false,
         onboardingStatus: isApproved ? 'completed' : 'rejected',
         applicationStatus: isApproved ? 'approved' : 'rejected',
@@ -354,6 +354,12 @@ export async function POST(req: Request) {
         applicationStatus: isApproved ? 'Approved & Onboarded' : 'Rejected',
         status: isApproved ? (alreadyFullTime ? 'full_time' : 'probation') : 'rejected',
         isVerified: isApproved,
+        isActive: isApproved,
+        isSuspended: false,
+        dashboardDisabled: !isApproved,
+        showOnWebsite: isApproved,
+        isPublished: isApproved,
+        isOnline: isApproved,
         ...(isApproved
           ? {
               probationStartedAt: probStartedAt,

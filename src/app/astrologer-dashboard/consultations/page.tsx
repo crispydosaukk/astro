@@ -76,7 +76,7 @@ export default function ConsultationsPage() {
       }
 
       toast.success('Consultation accepted. Connecting...');
-      router.push(`/call/${req.roomID}`);
+      router.push(`/call/${req.roomID}?role=astrologer`);
     } catch (error: any) {
       console.error('Error accepting:', error);
       toast.error(error.message || 'Failed to accept consultation.');
@@ -283,7 +283,7 @@ export default function ConsultationsPage() {
 
                     <div className="flex gap-2">
                       <button
-                        onClick={() => router.push(`/call/${session.roomID}`)}
+                        onClick={() => router.push(`/call/${session.roomID}?role=astrologer`)}
                         className="flex-1 py-2.5 rounded-xl bg-accent text-accent-foreground hover:bg-accent/90 transition-colors text-sm font-semibold flex items-center justify-center gap-2"
                       >
                         <VideoIcon size={16} /> Rejoin Call

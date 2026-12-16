@@ -83,9 +83,9 @@ async function sendSuspensionOrRestoreEmail(params: {
     : [
         `Namaste ${displayName} Ji,`,
         '',
-        'Your AstroParihar Astrologer Portal account has been RESTORED and reactivated.',
+        'Your AstroParihar Astrologer Portal account has been RESTORED, reactivated, and set to Online by default.',
         '',
-        'You can now log back into your Astrologer Dashboard using your registered mobile number and toggle your status to Online whenever ready to take consultations.',
+        'Your profile is live on both the AstroParihar App and Website. You can log into your Astrologer Dashboard anytime using your registered mobile number to manage your availability.',
         '',
         'If you need assistance, contact Admin at admin@astroparihar.com.',
         '',
@@ -107,7 +107,7 @@ async function sendSuspensionOrRestoreEmail(params: {
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #1c1917; line-height: 1.65;">
         <p>Namaste <strong>${escapeHtml(displayName)} Ji</strong>,</p>
         <p>Your <strong>AstroParihar Astrologer</strong> account has been <strong style="color: #059669;">RESTORED</strong>.</p>
-        <p>Your dashboard access and customer profile listing are active again. Please sign in and switch your toggle to <strong>Online</strong> when ready for consultations.</p>
+        <p>Your dashboard access and customer profile listing are now <strong>Active &amp; Online by default</strong> on both the App and Website. Sign in anytime to manage consultations.</p>
         <p>For any help, write to <a href="mailto:admin@astroparihar.com" style="color: #9a3412; font-weight: 600;">admin@astroparihar.com</a>.</p>
         <p>Warm regards,<br/>Team AstroParihar</p>
       </div>
@@ -706,6 +706,7 @@ export async function POST(req: NextRequest) {
             dashboardDisabled: false,
             showOnWebsite: true,
             isPublished: true,
+            isOnline: true,
             status: isBlockedStatus(currentStatus) ? restoredStatus : currentStatus || 'approved',
             reactivatedAt: nowIso,
             updatedAt: nowIso,
@@ -727,6 +728,7 @@ export async function POST(req: NextRequest) {
       await docRef.set(patch, { merge: true });
       await mirrorCandidateStatus(astrologerId, {
         isActive: patch.isActive,
+        isOnline: patch.isOnline,
         dashboardDisabled: patch.dashboardDisabled,
         status: patch.status,
         showOnWebsite: patch.showOnWebsite,
@@ -861,6 +863,7 @@ export async function POST(req: NextRequest) {
         dashboardDisabled: false,
         showOnWebsite: true,
         isPublished: true,
+        isOnline: true,
         status: restoredStatus,
         suspensionReason: '',
         unsuspendedAt: nowIso,
@@ -896,6 +899,7 @@ export async function POST(req: NextRequest) {
         suspensionReason: '',
         showOnWebsite: true,
         isPublished: true,
+        isOnline: true,
         updatedAt: nowIso,
       });
 
@@ -983,6 +987,7 @@ export async function POST(req: NextRequest) {
         dashboardDisabled: false,
         showOnWebsite: true,
         isPublished: true,
+        isOnline: true,
         status: 'full_time',
         lifecycleStatus: 'full_time',
         previousStatus: 'full_time',

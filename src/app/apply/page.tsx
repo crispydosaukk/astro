@@ -3533,7 +3533,7 @@ function CandidateApplyPortal() {
                 : [
                     'Your credentials, identity documents, and submitted details have been forwarded directly to the Admin Panel.',
                     `The administrator will review your application and approve or decline your onboarding request via email (${email}).`,
-                    `Once accepted, your account is onboarded (offline by default). Sign in with ${phoneCountryCode} ${phone} to toggle online in your Astrologer Dashboard.`,
+                    `Once accepted, your account is active and Online by default on the App & Website. Sign in with ${phoneCountryCode} ${phone} anytime to manage availability in your Astrologer Dashboard.`,
                   ]
               ).map((stepText, idx) => (
                 <p key={idx}>

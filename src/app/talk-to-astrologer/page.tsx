@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 
 import { motion, AnimatePresence } from 'framer-motion';
@@ -26,6 +26,7 @@ import {
 import AppImage from '@/components/ui/AppImage';
 import { toast } from 'sonner';
 import Navbar from '@/components/Navbar';
+import { getActiveCustomerProfile } from '@/lib/customerProfile';
 import RemediesFilterBar, { REMEDIES_NAV_LIST } from '@/components/RemediesFilterBar';
 import AstrologerFilterModal, {
   AstrologerFilterState,
@@ -122,6 +123,38 @@ export default function TalkToAstrologerPage() {
   const [isBooking, setIsBooking] = useState(false);
   const [isWaiting, setIsWaiting] = useState(false);
   const { currencyCode, currencySymbol, formatPrice, convertPrice } = useCurrency();
+  const waitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waitUnsubRef = useRef<(() => void) | null>(null);
+  const pendingConsultIdRef = useRef<string | null>(null);
+
+  const cancelPendingWait = useCallback(async (markCancelled = true) => {
+    if (waitTimeoutRef.current) {
+      clearTimeout(waitTimeoutRef.current);
+      waitTimeoutRef.current = null;
+    }
+    if (waitUnsubRef.current) {
+      try { waitUnsubRef.current(); } catch {}
+      waitUnsubRef.current = null;
+    }
+    const cId = pendingConsultIdRef.current;
+    pendingConsultIdRef.current = null;
+    if (markCancelled && cId) {
+      try {
+        await updateDoc(doc(db, 'consultations', cId), {
+          status: 'cancelled',
+          endedBy: 'customer',
+        });
+      } catch {}
+    }
+    setIsWaiting(false);
+    setIsBooking(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingWait(false);
+    };
+  }, [cancelPendingWait]);
 
   useEffect(() => {
     const mapDocList = (docs: any[]) => {
@@ -513,13 +546,20 @@ export default function TalkToAstrologerPage() {
 
     try {
       const roomID = `room_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      const activeProfile = getActiveCustomerProfile(userData);
 
       // Create a consultation record in Firestore with pending status
       const docRef = await addDoc(collection(db, 'consultations'), {
         astrologerId: selectedAstrologer?.id,
         astrologerName: selectedAstrologer?.name,
         customerId: user.uid,
-        customerName: userData?.name || user.displayName || user.email,
+        customerName: activeProfile.name || userData?.name || user.displayName || user.email,
+        customerPhone: activeProfile.phone || user.phoneNumber || userData?.phone || '',
+        customerDob: activeProfile.dob || userData?.dob || '',
+        customerTob: activeProfile.tob || userData?.tob || userData?.birthTime || '',
+        customerPob: activeProfile.pob || userData?.pob || userData?.birthPlace || '',
+        customerGender: activeProfile.gender || userData?.gender || '',
+        customerRelation: activeProfile.type || 'Myself',
         roomID,
         type: consultationType,
         date: new Date().toISOString().split('T')[0],
@@ -549,35 +589,70 @@ export default function TalkToAstrologerPage() {
         }),
       }).catch(() => {});
 
+      await cancelPendingWait(false);
+      pendingConsultIdRef.current = docRef.id;
       setIsWaiting(true);
       toast.success('Request sent! Waiting for astrologer to accept...');
 
+      let resolved = false;
       // Setup timeout to cancel if not accepted in 60 seconds
-      const timeoutId = setTimeout(async () => {
+      waitTimeoutRef.current = setTimeout(async () => {
+        if (resolved) return;
+        resolved = true;
+        if (waitUnsubRef.current) {
+          try { waitUnsubRef.current(); } catch {}
+          waitUnsubRef.current = null;
+        }
+        pendingConsultIdRef.current = null;
         setIsWaiting(false);
         setIsBooking(false);
         toast.error('Astrologer did not respond in time. Please try another astrologer.');
         try {
-          await updateDoc(doc(db, 'consultations', docRef.id), { status: 'cancelled' });
+          await updateDoc(doc(db, 'consultations', docRef.id), {
+            status: 'cancelled',
+            endedBy: 'system',
+          });
         } catch (e) {
           console.error(e);
         }
       }, 60000);
 
       // Listen for astrologer acceptance
-      const unsubscribe = onSnapshot(doc(db, 'consultations', docRef.id), (snapshot) => {
+      waitUnsubRef.current = onSnapshot(doc(db, 'consultations', docRef.id), (snapshot) => {
+        if (resolved) return;
         const data = snapshot.data();
         if (data && data.status === 'active') {
-          clearTimeout(timeoutId);
-          unsubscribe();
-          setIsWaiting(false);
-          router.push(`/call/${roomID}`);
-        } else if (data && data.status === 'cancelled' && isWaiting) {
-          clearTimeout(timeoutId);
-          unsubscribe();
+          resolved = true;
+          if (waitTimeoutRef.current) {
+            clearTimeout(waitTimeoutRef.current);
+            waitTimeoutRef.current = null;
+          }
+          if (waitUnsubRef.current) {
+            try { waitUnsubRef.current(); } catch {}
+            waitUnsubRef.current = null;
+          }
+          pendingConsultIdRef.current = null;
           setIsWaiting(false);
           setIsBooking(false);
-          toast.error('Astrologer is currently unavailable.');
+          router.push(`/call/${roomID}?role=customer`);
+        } else if (data && (data.status === 'cancelled' || data.status === 'declined')) {
+          resolved = true;
+          if (waitTimeoutRef.current) {
+            clearTimeout(waitTimeoutRef.current);
+            waitTimeoutRef.current = null;
+          }
+          if (waitUnsubRef.current) {
+            try { waitUnsubRef.current(); } catch {}
+            waitUnsubRef.current = null;
+          }
+          pendingConsultIdRef.current = null;
+          setIsWaiting(false);
+          setIsBooking(false);
+          toast.error(
+            data.status === 'declined'
+              ? 'Astrologer declined the request. Please try another astrologer.'
+              : 'Astrologer is currently unavailable.'
+          );
         }
       });
     } catch (error) {
@@ -1094,6 +1169,7 @@ export default function TalkToAstrologerPage() {
                 className="fixed inset-0 z-[100000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
                 onClick={(e) => {
                   if (e.target === e.currentTarget) {
+                    if (isWaiting) cancelPendingWait(true);
                     setSelectedAstrologer(null);
                     setBookingStep(1);
                   }
@@ -1126,6 +1202,7 @@ export default function TalkToAstrologerPage() {
                     </div>
                     <button
                       onClick={() => {
+                        if (isWaiting) cancelPendingWait(true);
                         setSelectedAstrologer(null);
                         setBookingStep(1);
                       }}
@@ -1294,49 +1371,83 @@ export default function TalkToAstrologerPage() {
 
                         <div>
                           <h3 className="font-semibold text-foreground mb-3">Payment Method</h3>
-                          <div className="p-4 rounded-xl border border-border flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-full bg-[#C9952B]/20 flex items-center justify-center">
-                                <span className="text-xl">👛</span>
-                              </div>
-                              <div>
-                                <p className="font-medium text-foreground">My Wallet</p>
-                                <p
-                                  className={`text-sm ${(userData?.walletBalance || 0) >= selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) ? 'text-green-500' : 'text-red-500'}`}
-                                >
-                                  Available: {formatPrice(userData?.walletBalance || 0)}
-                                </p>
-                              </div>
+                          {!user ? (
+                            <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-center space-y-2">
+                              <p className="text-sm font-medium text-foreground">
+                                Please sign in to connect using your AstroParihar wallet.
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                Your balance and live consultation room are linked to your account.
+                              </p>
                             </div>
-                            {(userData?.walletBalance || 0) <
-                              selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) && (
-                              <button
-                                onClick={() =>
-                                  router.push(
-                                    `/wallet?redirect=${encodeURIComponent('/talk-to-astrologer')}`
-                                  )
-                                }
-                                className="px-4 py-2 rounded-lg bg-red-500/10 text-red-500 text-sm font-semibold hover:bg-red-500/20 transition-colors"
-                              >
-                                Recharge
-                              </button>
-                            )}
-                          </div>
-                          {(userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) && (
-                            <p className="text-xs text-red-500 mt-2 text-center">
-                              Minimum {formatPrice(selectedAstrologer.pricePerMin * Math.max(5, selectedDuration))} ({selectedDuration} mins) required. Please recharge your wallet to continue.
-                            </p>
+                          ) : (
+                            <>
+                              <div className="p-4 rounded-xl border border-border flex items-center justify-between">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-10 h-10 rounded-full bg-[#C9952B]/20 flex items-center justify-center">
+                                    <span className="text-xl">👛</span>
+                                  </div>
+                                  <div>
+                                    <p className="font-medium text-foreground">My Wallet</p>
+                                    <p
+                                      className={`text-sm ${(userData?.walletBalance || 0) >= selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) ? 'text-green-500' : 'text-red-500'}`}
+                                    >
+                                      Available: {formatPrice(userData?.walletBalance || 0)}
+                                    </p>
+                                  </div>
+                                </div>
+                                {(userData?.walletBalance || 0) <
+                                  selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) && (
+                                  <button
+                                    onClick={() =>
+                                      router.push(
+                                        `/wallet?redirect=${encodeURIComponent('/talk-to-astrologer')}`
+                                      )
+                                    }
+                                    className="px-4 py-2 rounded-lg bg-red-500/10 text-red-500 text-sm font-semibold hover:bg-red-500/20 transition-colors"
+                                  >
+                                    Recharge
+                                  </button>
+                                )}
+                              </div>
+                              {(userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) && (
+                                <p className="text-xs text-red-500 mt-2 text-center">
+                                  Minimum {formatPrice(selectedAstrologer.pricePerMin * Math.max(5, selectedDuration))} ({selectedDuration} mins) required. Please recharge your wallet to continue.
+                                </p>
+                              )}
+                            </>
                           )}
                         </div>
 
                         <div className="flex gap-3">
-                          <button
-                            onClick={() => setBookingStep(1)}
-                            className="flex-1 py-3 rounded-xl border border-border text-sm font-semibold hover:border-[#C9952B]/50 transition-all"
-                          >
-                            Back
-                          </button>
-                          {(userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) ? (
+                          {isWaiting ? (
+                            <button
+                              type="button"
+                              onClick={() => cancelPendingWait(true)}
+                              className="flex-1 py-3 rounded-xl border border-red-500/30 bg-red-500/10 text-red-500 text-sm font-semibold hover:bg-red-500/20 transition-all"
+                            >
+                              Cancel Request
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => setBookingStep(1)}
+                              className="flex-1 py-3 rounded-xl border border-border text-sm font-semibold hover:border-[#C9952B]/50 transition-all"
+                            >
+                              Back
+                            </button>
+                          )}
+                          {!user ? (
+                            <button
+                              onClick={() =>
+                                router.push(
+                                  `/sign-up-login-screen?redirect=${encodeURIComponent('/talk-to-astrologer')}`
+                                )
+                              }
+                              className="flex-1 py-3 rounded-xl font-semibold gold-gradient-bg text-white hover:opacity-90 transition-all flex items-center justify-center gap-2"
+                            >
+                              Sign In to Call
+                            </button>
+                          ) : (userData?.walletBalance || 0) < selectedAstrologer.pricePerMin * Math.max(5, selectedDuration) ? (
                             <button
                               onClick={() =>
                                 router.push(
@@ -1356,7 +1467,7 @@ export default function TalkToAstrologerPage() {
                               {isWaiting ? (
                                 <>
                                   <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                  Connecting...
+                                  Waiting for Astrologer...
                                 </>
                               ) : isBooking ? (
                                 <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />

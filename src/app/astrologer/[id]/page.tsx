@@ -24,6 +24,7 @@ import Icon from '@/components/ui/AppIcon';
 import Navbar from '@/components/Navbar';
 import { useCurrency } from '@/lib/CurrencyContext';
 import { useUserData } from '@/lib/useUserData';
+import { getActiveCustomerProfile } from '@/lib/customerProfile';
 import { useRouter } from 'next/navigation';
 import { db } from '@/lib/firebase/config';
 import {
@@ -33,7 +34,7 @@ import {
   collection,
   serverTimestamp,
   updateDoc,
-  increment,
+  onSnapshot,
 } from 'firebase/firestore';
 
 const astrologersData: Record<
@@ -377,17 +378,21 @@ export default function AstrologerDetailPage({ params }: { params: Promise<{ id:
 
     try {
       const roomID = `room_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      const activeProfile = getActiveCustomerProfile(userData);
 
-      await updateDoc(doc(db, 'users', user.uid), {
-        walletBalance: increment(-totalCost),
-      });
-
-      await addDoc(collection(db, 'consultations'), {
+      // Per-minute billing happens only AFTER astrologer accepts and joins (/api/start-call-billing + /api/deduct-minute)
+      // Do NOT deduct upfront before astrologer accepts so declined/timed-out calls never charge the customer.
+      const docRef = await addDoc(collection(db, 'consultations'), {
         astrologerId: astrologer.id,
         astrologerName: astrologer.name,
         customerId: user.uid,
-        customerName: user.displayName || user.email || 'Client',
-        customerPhone: user.phoneNumber || userData?.phone || '',
+        customerName: activeProfile.name || user.displayName || user.email || 'Client',
+        customerPhone: activeProfile.phone || user.phoneNumber || userData?.phone || '',
+        customerDob: activeProfile.dob || userData?.dob || '',
+        customerTob: activeProfile.tob || userData?.tob || userData?.birthTime || '',
+        customerPob: activeProfile.pob || userData?.pob || userData?.birthPlace || '',
+        customerGender: activeProfile.gender || userData?.gender || '',
+        customerRelation: activeProfile.type || 'Myself',
         roomID,
         type: consultationType,
         status: 'pending',
@@ -397,15 +402,64 @@ export default function AstrologerDetailPage({ params }: { params: Promise<{ id:
         price: astrologer.pricePerMin,
         ratePerMin: astrologer.pricePerMin,
         totalAmount: totalCost,
-        totalBilledAmount: totalCost,
-        billed: true,
+        billed: false,
         createdAt: serverTimestamp(),
       });
 
-      toast.success(
-        `Starting Live ${consultationType === 'video' ? 'Video' : 'Voice'} Call with ${astrologer.name}!`
-      );
-      router.push(`/call/${roomID}`);
+      fetch('/api/consultations/notify-astrologer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          astrologerId: astrologer.id,
+          astrologerName: astrologer.name,
+          customerName: userData?.name || user.displayName || 'Customer',
+          consultationId: docRef.id,
+          roomID,
+          type: consultationType,
+          price: astrologer.pricePerMin,
+          duration,
+          totalAmount: totalCost,
+        }),
+      }).catch(() => {});
+
+      toast.info('Request sent! Waiting up to 60s for astrologer to accept (no charge until connected)...');
+
+      let resolved = false;
+      let unsub: (() => void) | null = null;
+      const waitTimeout = setTimeout(async () => {
+        if (resolved) return;
+        resolved = true;
+        try { unsub?.(); } catch {}
+        setIsBooking(false);
+        toast.error('Astrologer did not respond in time. No amount was deducted.');
+        try {
+          await updateDoc(doc(db, 'consultations', docRef.id), {
+            status: 'cancelled',
+            endedBy: 'system',
+          });
+        } catch {}
+      }, 60000);
+
+      unsub = onSnapshot(doc(db, 'consultations', docRef.id), (snapshot) => {
+        if (resolved) return;
+        const cData = snapshot.data();
+        if (cData?.status === 'active') {
+          resolved = true;
+          clearTimeout(waitTimeout);
+          try { unsub?.(); } catch {}
+          setIsBooking(false);
+          toast.success(
+            `${astrologer.name} accepted! Joining Live ${consultationType === 'video' ? 'Video' : 'Voice'} Call...`
+          );
+          router.push(`/call/${roomID}?role=customer`);
+        } else if (cData && (cData.status === 'cancelled' || cData.status === 'declined')) {
+          resolved = true;
+          clearTimeout(waitTimeout);
+          try { unsub?.(); } catch {}
+          setIsBooking(false);
+          toast.error('Astrologer declined the request. No amount was deducted.');
+        }
+      });
     } catch (error) {
       console.error('Error starting live call:', error);
       toast.error('Failed to start consultation. Please try again.');

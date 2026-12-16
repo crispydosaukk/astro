@@ -206,8 +206,16 @@ function WalletContent() {
     return (
       <div className="min-h-screen bg-[#F8F3EA] text-[#292522]">
         <Navbar />
-        <div className="container mx-auto p-6 max-w-6xl pt-32 text-center">
-          <p className="text-[#6B5E55]">Please log in to view your wallet.</p>
+        <div className="container mx-auto p-6 max-w-6xl pt-36 text-center space-y-4">
+          <p className="text-[#292522] font-semibold">Please sign in to access your wallet &amp; recharge funds.</p>
+          <button
+            onClick={() =>
+              router.push(`/sign-up-login-screen?redirect=${encodeURIComponent('/wallet')}`)
+            }
+            className="px-6 py-3 rounded-xl bg-[#713B32] hover:bg-[#552B24] text-white font-bold text-sm transition-all shadow-md"
+          >
+            Sign In to Continue
+          </button>
         </div>
       </div>
     );

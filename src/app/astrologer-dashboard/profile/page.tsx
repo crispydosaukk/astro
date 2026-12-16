@@ -67,7 +67,11 @@ export default function ProfilePage() {
           const data = docSnap.data();
           setProfile(data);
           setAmount(data.amount || '0');
-          setExperience(data.experienceYears || data.experience || '');
+          setExperience(
+            data.experienceYears
+              ? String(data.experienceYears)
+              : data.experience || ''
+          );
           setSkills(
             Array.isArray(data.skills)
               ? data.skills.join(', ')
@@ -116,10 +120,22 @@ export default function ProfilePage() {
       const docRef = doc(db, 'astrologers', astrologerId);
       const isNewImage = localPreview && localPreview.startsWith('data:image');
 
+      const skillsArray = skills
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const langsArray = languages
+        .split(',')
+        .map((l) => l.trim())
+        .filter(Boolean);
+
       const updatedFields = {
-        experienceYears: Number(experience) || 0,
-        skills,
-        languages,
+        experienceYears: Number(String(experience).replace(/[^0-9]/g, '')) || 0,
+        experience: String(experience || ''),
+        skills: skillsArray.length > 0 ? skillsArray : skills,
+        specialisations: skillsArray,
+        speciality: skillsArray[0] || 'Vedic Astrology',
+        languages: langsArray.length > 0 ? langsArray : languages,
         city,
         bio,
         about: bio,
@@ -133,6 +149,7 @@ export default function ProfilePage() {
         workingElsewhere,
         phoneType,
         dob,
+        updatedAt: new Date().toISOString(),
         ...(isNewImage && { profileImageUrl: localPreview }),
       };
 
@@ -282,9 +299,25 @@ export default function ProfilePage() {
               </span>
             )}
 
-            <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-green-500/10 border border-green-500/20">
-              <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
-              <span className="text-xs font-semibold text-green-400">Online & Available</span>
+            <div
+              className={`flex items-center gap-2 px-4 py-1.5 rounded-full border ${
+                profile.isOnline
+                  ? 'bg-green-500/10 border-green-500/20'
+                  : 'bg-muted/50 border-border'
+              }`}
+            >
+              <div
+                className={`w-2 h-2 rounded-full ${
+                  profile.isOnline ? 'bg-green-400 animate-pulse' : 'bg-muted-foreground'
+                }`}
+              />
+              <span
+                className={`text-xs font-semibold ${
+                  profile.isOnline ? 'text-green-400' : 'text-muted-foreground'
+                }`}
+              >
+                {profile.isOnline ? 'Online & Available' : 'Offline'}
+              </span>
             </div>
 
             {/* Admin Metrics Display */}
@@ -436,34 +469,41 @@ export default function ProfilePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
                 <label className="text-sm font-medium text-muted-foreground flex items-center gap-2 mb-2">
-                  <Sparkles size={16} className="text-accent" /> Primary Skill / Specialty
+                  <Sparkles size={16} className="text-accent" /> Specialisations &amp; Skills (Comma Separated)
                 </label>
-                <div className="relative">
-                  <select
-                    value={skills}
-                    onChange={(e) => setSkills(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:border-accent cursor-pointer appearance-none pr-10 text-sm"
-                  >
-                    <option value="Vedic Astrology">Vedic Astrology</option>
-                    <option value="Vedic Astrology, Numerology">Vedic Astrology, Numerology</option>
-                    <option value="Vedic Astrology, Vastu">Vedic Astrology, Vastu</option>
-                    <option value="Vedic Astrology, Palmistry">Vedic Astrology, Palmistry</option>
-                    <option value="Numerology">Numerology</option>
-                    <option value="Palmistry">Palmistry</option>
-                    <option value="Vastu Shastra">Vastu Shastra</option>
-                    <option value="Tarot Reading">Tarot Reading</option>
-                    <option value="Face Reading">Face Reading</option>
-                    <option value="KP Astrology">KP Astrology</option>
-                    <option value="Prashna Kundli">Prashna Kundli</option>
-                    <option value="Gemstone Consultancy">Gemstone Consultancy</option>
-                    <option value="Nadi Astrology">Nadi Astrology</option>
-                    <option value="Lal Kitab">Lal Kitab</option>
-                  </select>
-                  <ChevronDown
-                    size={18}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                  />
-                </div>
+                <input
+                  type="text"
+                  value={skills}
+                  onChange={(e) => setSkills(e.target.value)}
+                  placeholder="e.g. Vedic Astrology, Prashna, KP Astrology, Lal Kitab"
+                  className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground text-sm outline-none focus:border-accent"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-muted-foreground flex items-center gap-2 mb-2">
+                  <Languages size={16} className="text-accent" /> Languages Spoken (Comma Separated)
+                </label>
+                <input
+                  type="text"
+                  value={languages}
+                  onChange={(e) => setLanguages(e.target.value)}
+                  placeholder="e.g. Hindi, English, Telugu"
+                  className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground text-sm outline-none focus:border-accent"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-muted-foreground flex items-center gap-2 mb-2">
+                  <Briefcase size={16} className="text-accent" /> Experience Display
+                </label>
+                <input
+                  type="text"
+                  value={experience}
+                  onChange={(e) => setExperience(e.target.value)}
+                  placeholder="e.g. 5+ Years"
+                  className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground text-sm outline-none focus:border-accent"
+                />
               </div>
 
               <div>

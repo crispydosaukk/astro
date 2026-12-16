@@ -357,11 +357,11 @@ export default function AdminAstrologerApplicationsTable() {
       if (!notifyOnly) {
         setApplications((prev) =>
           prev.map((a) =>
-            a.id === id ? { ...a, status: newStatus, isVerified: isApproved, isOnline: false } : a
+            a.id === id ? { ...a, status: newStatus, isVerified: isApproved, isOnline: isApproved } : a
           )
         );
         if (selectedApp && selectedApp.id === id) {
-          setSelectedApp({ ...selectedApp, status: newStatus, isVerified: isApproved, isOnline: false });
+          setSelectedApp({ ...selectedApp, status: newStatus, isVerified: isApproved, isOnline: isApproved });
         }
       }
 
@@ -436,7 +436,7 @@ export default function AdminAstrologerApplicationsTable() {
                 status: nextStatus,
                 isSuspended: suspend,
                 isVerified: !suspend,
-                isOnline: false,
+                isOnline: !suspend,
               }
             : a
         )
@@ -448,7 +448,7 @@ export default function AdminAstrologerApplicationsTable() {
           status: nextStatus,
           isSuspended: suspend,
           isVerified: !suspend,
-          isOnline: false,
+          isOnline: !suspend,
         });
       }
       setSuspendConfirm(null);
@@ -1401,7 +1401,7 @@ export default function AdminAstrologerApplicationsTable() {
                               <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 text-xs font-semibold">
                                 <Check size={15} />
                                 <span>
-                                  Approved &amp; Onboarded — Account is active (Offline by default until toggled Online in Astrologer Dashboard).
+                                  Approved &amp; Onboarded — Account is Active &amp; Online by default on App &amp; Website.
                                 </span>
                               </div>
                               <div className="flex items-center gap-2">

@@ -33,6 +33,8 @@ import {
 import AppImage from '@/components/ui/AppImage';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { toast } from 'sonner';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { db } from '@/lib/firebase/config';
 
 interface ReviewItem {
   id?: string;
@@ -205,6 +207,35 @@ export default function AdminAstrologersTable() {
   useEffect(() => {
     setMounted(true);
     fetchAstrologers();
+
+    // Real-time two-way sync: whenever an astrologer toggles Online/Offline on App or Web,
+    // immediately refresh Admin Control Panel rows & stats cleanly without reloading.
+    let firstSnapshot = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = onSnapshot(
+      collection(db, 'astrologers'),
+      () => {
+        if (firstSnapshot) {
+          firstSnapshot = false;
+          return;
+        }
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          fetchAstrologers(true);
+        }, 300);
+      },
+      () => {}
+    );
+
+    const pollInterval = setInterval(() => {
+      fetchAstrologers(true);
+    }, 15000);
+
+    return () => {
+      unsubscribe();
+      clearInterval(pollInterval);
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
   }, []);
 
   const recomputeStats = (list: AstrologerData[]): AstrologerStats => ({
@@ -217,22 +248,22 @@ export default function AdminAstrologersTable() {
     fullTimeCount: list.filter((a) => a.isFullTimeApproved && !a.isSuspended).length,
   });
 
-  const fetchAstrologers = async () => {
+  const fetchAstrologers = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const res = await fetch('/api/admin/astrologers', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data.success && Array.isArray(data.astrologers)) {
         setAstrologers(data.astrologers);
         setStats(data.stats || recomputeStats(data.astrologers));
-      } else {
+      } else if (!silent) {
         toast.error(data.error || 'Failed to load human astrologers');
       }
     } catch (error) {
       console.error('Error fetching astrologers:', error);
-      toast.error('Network error loading human astrologers');
+      if (!silent) toast.error('Network error loading human astrologers');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -767,7 +798,7 @@ export default function AdminAstrologersTable() {
 
               <button
                 type="button"
-                onClick={fetchAstrologers}
+                onClick={() => fetchAstrologers(false)}
                 disabled={loading}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-muted/60 hover:bg-muted text-xs font-bold text-foreground transition-all"
               >

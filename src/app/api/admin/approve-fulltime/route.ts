@@ -39,6 +39,12 @@ export async function POST(req: NextRequest) {
         fullTimeApprovedAt: serverTimestamp(),
         lifecycleStatus: 'verified',
         isVerified: true,
+        isActive: true,
+        isSuspended: false,
+        dashboardDisabled: false,
+        showOnWebsite: true,
+        isPublished: true,
+        isOnline: true,
         adminNotes,
         updatedAt: serverTimestamp()
       };
@@ -47,6 +53,11 @@ export async function POST(req: NextRequest) {
       await setDoc(candidateRef, {
         lifecycleStatus: 'verified',
         applicationStatus: 'Full-Time Active',
+        isActive: true,
+        isSuspended: false,
+        showOnWebsite: true,
+        isPublished: true,
+        isOnline: true,
         updatedAt: serverTimestamp()
       }, { merge: true });
 
