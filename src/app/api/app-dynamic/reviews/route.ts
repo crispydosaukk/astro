@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase/config';
-import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, query, orderBy, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, query, orderBy, where, serverTimestamp } from 'firebase/firestore';
+import { adminDb } from '@/lib/firebase/admin';
 import { recordServerAudit } from '@/lib/serverAuditLogger';
 
 export const dynamic = 'force-dynamic';
@@ -198,6 +199,35 @@ export async function POST(req: NextRequest) {
         ...newReview,
         createdAt: serverTimestamp(),
       });
+
+      // Keep parent astrologer doc's reviews count & average rating in sync immediately
+      if (newReview.astrologerId) {
+        try {
+          const revSnap = await getDocs(
+            query(collection(db, 'app_reviews'), where('astrologerId', '==', newReview.astrologerId))
+          );
+          const visibleRevs = revSnap.docs
+            .map((d) => d.data())
+            .filter((d) => d.showInApp !== false && d.status !== 'hidden');
+          const count = Math.max(visibleRevs.length, 1);
+          const avg = visibleRevs.length > 0
+            ? Number((visibleRevs.reduce((acc, r) => acc + (Number(r.rating) || 5), 0) / visibleRevs.length).toFixed(1))
+            : newReview.rating;
+          const payload = {
+            reviews: count,
+            reviewsCount: count,
+            rating: avg,
+            updatedAt: new Date().toISOString(),
+          };
+          if (adminDb && typeof adminDb.collection === 'function') {
+            await adminDb.collection('astrologers').doc(newReview.astrologerId).update(payload).catch(() => {});
+          } else {
+            await updateDoc(doc(db, 'astrologers', newReview.astrologerId), payload).catch(() => {});
+          }
+        } catch (syncErr) {
+          console.warn('Astrologer review stats sync warning:', syncErr);
+        }
+      }
     } catch (e) {
       console.warn('Firestore review save failed, saved to memory cache:', e);
     }

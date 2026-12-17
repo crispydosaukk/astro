@@ -72,11 +72,17 @@ export async function GET(req: NextRequest) {
     const url = new URL(req.url);
     const requestedType = url.searchParams.get('type'); // 'real' | 'ai' | null
 
-    // 1. Fetch Real Human Astrologers from Firestore
+    // 1. Fetch Real Human Astrologers + live review/consultation counts from Firestore
     let dbRealAstrologers: any[] = [];
+    const liveReviewStats: Record<string, { count: number; sum: number }> = {};
+    const liveConsultCounts: Record<string, number> = {};
     try {
       if (adminDb && typeof adminDb.collection === 'function') {
-        const snap = await adminDb.collection('astrologers').get();
+        const [snap, revSnap, consultSnap] = await Promise.all([
+          adminDb.collection('astrologers').get(),
+          adminDb.collection('app_reviews').get().catch(() => null),
+          adminDb.collection('consultations').get().catch(() => null),
+        ]);
 
         if (!snap.empty) {
           dbRealAstrologers = snap.docs
@@ -85,6 +91,28 @@ export async function GET(req: NextRequest) {
               ...doc.data(),
             }))
             .filter(isPubliclyVisibleAstrologer);
+        }
+
+        if (revSnap && !revSnap.empty) {
+          revSnap.docs.forEach((d: any) => {
+            const rv = d.data();
+            if (rv.showInApp === false || rv.status === 'hidden') return;
+            const aid = String(rv.astrologerId || '').trim();
+            if (!aid) return;
+            if (!liveReviewStats[aid]) liveReviewStats[aid] = { count: 0, sum: 0 };
+            liveReviewStats[aid].count += 1;
+            liveReviewStats[aid].sum += Number(rv.rating) || 5;
+          });
+        }
+
+        if (consultSnap && !consultSnap.empty) {
+          consultSnap.docs.forEach((d: any) => {
+            const c = d.data();
+            if (String(c.status || '').toLowerCase() !== 'completed') return;
+            const aid = String(c.astrologerId || '').trim();
+            if (!aid) return;
+            liveConsultCounts[aid] = (liveConsultCounts[aid] || 0) + 1;
+          });
         }
       }
     } catch (adminErr: any) {
@@ -147,8 +175,16 @@ export async function GET(req: NextRequest) {
 
         const mainSpecialty = skillsList.join(', ') || 'Vedic Astrology';
         const cleanName = capitalizeWords(r.name || 'Astrologer');
-        const reviewsNum = Number(r.reviewsCount || r.reviews) || 0;
-        const consultationsNum = Number(r.totalConsultations || r.consultations) || reviewsNum;
+        const revAgg = liveReviewStats[r.id];
+        const reviewsNum = Math.max(Number(r.reviewsCount || r.reviews) || 0, revAgg ? revAgg.count : 0);
+        const consultationsNum = Math.max(
+          Number(r.totalConsultations || r.consultationsCount || r.consultations) || 0,
+          liveConsultCounts[r.id] || 0
+        );
+        const computedRating =
+          revAgg && revAgg.count > 0
+            ? Number((revAgg.sum / revAgg.count).toFixed(1))
+            : Number(r.rating) || 4.9;
 
         return {
           id: r.id,
@@ -156,7 +192,7 @@ export async function GET(req: NextRequest) {
           specialty: mainSpecialty,
           title: r.title || `${skillsList[0] || 'Vedic Astrology'} • ${expNum}+ Yrs`,
           experience: `${expNum}+ Yrs`,
-          rating: Number(r.rating) || 4.9,
+          rating: computedRating,
           reviews: String(reviewsNum),
           consultations: String(consultationsNum),
           price: Math.max(10, Number(r.pricePerMinute || r.pricePerMin || r.amount || r.price) || 25),
