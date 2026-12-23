@@ -254,13 +254,21 @@ export function BirthProfileProvider({ children }: { children: React.ReactNode }
     [userData?.phone, user?.phoneNumber]
   );
 
+  const sanitizeProfilesList = useCallback(
+    (list: WebBirthProfile[], currentUid?: string | null) => {
+      if (currentUid) return list;
+      return list.filter((p) => !/^\s*super\s*admin\s*$/i.test(p?.name || ''));
+    },
+    []
+  );
+
   const loadProfiles = useCallback(async (): Promise<WebBirthProfile[]> => {
     setLoading(true);
     try {
       const uid = user?.uid || null;
       const storageKey = getProfilesStorageKey(uid);
 
-      // Load local cache first for zero flicker
+      // Load local cache first for zero flicker (purge accidental Super Admin guest seed)
       let localList: WebBirthProfile[] = [];
       if (typeof window !== 'undefined') {
         try {
@@ -268,7 +276,7 @@ export function BirthProfileProvider({ children }: { children: React.ReactNode }
           if (raw) {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              localList = parsed;
+              localList = sanitizeProfilesList(parsed, uid);
               syncLocalAndBroadcast(localList, uid);
             }
           }
@@ -278,6 +286,10 @@ export function BirthProfileProvider({ children }: { children: React.ReactNode }
       }
 
       if (!uid) {
+        if (localList.length === 0) {
+          setProfiles([]);
+          setActiveProfileState(null);
+        }
         setLoading(false);
         return localList;
       }
@@ -306,7 +318,11 @@ export function BirthProfileProvider({ children }: { children: React.ReactNode }
         return localList;
       }
 
-      if (userData && (userData.name || userData.dob)) {
+      const isAdminAccount =
+        String(userData?.role || '').toLowerCase() === 'admin' ||
+        /^\s*super\s*admin\s*$/i.test(String(userData?.name || ''));
+
+      if (userData && !isAdminAccount && (userData.name || userData.dob)) {
         const meta = getRelationMeta(userData.profileType || 'Myself');
         const signs = computeClientAstroSigns({
           name: userData.name || 'My Profile',
@@ -347,7 +363,7 @@ export function BirthProfileProvider({ children }: { children: React.ReactNode }
       setLoading(false);
       return profiles;
     }
-  }, [user?.uid, userData?.name, userData?.dob, syncLocalAndBroadcast]);
+  }, [user?.uid, userData?.name, userData?.dob, userData?.role, sanitizeProfilesList, syncLocalAndBroadcast]);
 
   useEffect(() => {
     loadProfiles();

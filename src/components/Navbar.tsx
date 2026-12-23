@@ -707,23 +707,12 @@ export default function Navbar() {
                   <UserDropdown />
                 </>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => openProfileModal(profiles.length > 0 ? 'list' : 'add')}
-                    className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border border-[#E5D9C8] bg-[#FAF6F0] text-[#713B32] hover:border-[#713B32] hover:bg-[#EDE4D5]/70 transition-all shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-                    title="Birth Profiles & Add Profile"
-                  >
-                    <UserPlus size={14} className="text-[#C9952B]" />
-                    <span>{activeProfile?.name || 'Add Profile'}</span>
-                  </button>
-                  <Link
-                    href="/sign-up-login-screen"
-                    className="flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border border-[#E5D9C8] text-[#292522] hover:border-[#713B32] hover:text-[#713B32] hover:bg-[#F8F3EA] transition-all duration-200 shadow-sm whitespace-nowrap shrink-0"
-                  >
-                    {t('nav.signIn', 'Sign In')}
-                  </Link>
-                </>
+                <Link
+                  href="/sign-up-login-screen"
+                  className="flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold border border-[#E5D9C8] text-[#292522] hover:border-[#713B32] hover:text-[#713B32] hover:bg-[#F8F3EA] transition-all duration-200 shadow-sm whitespace-nowrap shrink-0"
+                >
+                  {t('nav.signIn', 'Sign In')}
+                </Link>
               )}
               <button
                 onClick={() => setIsOpen(!isOpen)}
@@ -762,7 +751,8 @@ export default function Navbar() {
               className="lg:hidden bg-[#FFFDFC] border-t border-[#E5D9C8] shadow-2xl absolute w-full max-h-[calc(100vh-80px)] overflow-y-auto"
             >
               <div className="px-6 py-4 space-y-1">
-                {/* Mobile Menu Customer Profile & Birth Profile Switcher Card */}
+                {/* Mobile Menu Customer Profile & Birth Profile Switcher Card (Signed-in Users Only) */}
+                {user && (
                 <div className="p-3 bg-[#F8F3EA] rounded-2xl border border-[#E5D9C8] space-y-2 mb-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -826,6 +816,7 @@ export default function Navbar() {
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Mobile Menu Dedicated Language Switcher */}
                 <div className="p-3 bg-[#FAF6F0] rounded-2xl border border-[#E5D9C8] space-y-2 mb-3 notranslate">

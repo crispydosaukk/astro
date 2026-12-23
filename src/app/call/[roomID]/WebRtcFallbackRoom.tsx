@@ -21,6 +21,7 @@ interface WebRtcFallbackRoomProps {
   isAudioCall: boolean;
   onEndCall: () => void;
   onPeerEnded?: (endedBy?: string) => void;
+  onPeerConnected?: () => void;
 }
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
@@ -29,11 +30,31 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun2.l.google.com:19302' },
   { urls: 'stun:stun3.l.google.com:19302' },
   { urls: 'stun:stun4.l.google.com:19302' },
+  { urls: 'stun:global.stun.twilio.com:3478' },
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 async function fetchDynamicIceConfig(): Promise<RTCConfiguration> {
   let iceServers = [...DEFAULT_ICE_SERVERS];
+  try {
+    const res = await fetch('/api/ice-servers', {
+      cache: 'no-store',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(1800) : undefined,
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (Array.isArray(json?.iceServers) && json.iceServers.length > 0) {
+        iceServers = [...json.iceServers, ...DEFAULT_ICE_SERVERS];
+        return {
+          iceServers,
+          iceCandidatePoolSize: 4,
+          bundlePolicy: 'max-bundle',
+          rtcpMuxPolicy: 'require',
+        };
+      }
+    }
+  } catch {}
+
   try {
     const snap = await getDoc(doc(db, 'settings', 'general'));
     const rawIce = snap.exists() ? snap.data()?.webrtcIceServers : null;
@@ -58,27 +79,36 @@ export default function WebRtcFallbackRoom({
   isAudioCall,
   onEndCall,
   onPeerEnded,
+  onPeerConnected,
 }: WebRtcFallbackRoomProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
+  const audioKeepAliveCtxRef = useRef<AudioContext | null>(null);
   const onPeerEndedRef = useRef(onPeerEnded);
   onPeerEndedRef.current = onPeerEnded;
   const onEndCallRef = useRef(onEndCall);
   onEndCallRef.current = onEndCall;
+  const onPeerConnectedRef = useRef(onPeerConnected);
+  onPeerConnectedRef.current = onPeerConnected;
   const userNameRef = useRef(userName);
   userNameRef.current = userName;
 
   const [statusText, setStatusText] = useState('Connecting camera & microphone...');
   const [peerConnected, setPeerConnected] = useState(false);
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(isAudioCall);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [audioUnlockNeeded, setAudioUnlockNeeded] = useState(false);
+
+  const micMutedRef = useRef(false);
+  micMutedRef.current = micMuted;
 
   useEffect(() => {
     let cancelled = false;
@@ -86,15 +116,26 @@ export default function WebRtcFallbackRoom({
     const unsubs: Array<() => void> = [];
     const seenCandidates = new Set<string>();
     const pendingRemoteIce: RTCIceCandidateInit[] = [];
+    const futureIceByEpoch = new Map<number, Array<{ id: string; cand: RTCIceCandidateInit }>>();
     let offerEpoch = 0;
     let appliedAnswerEpoch = 0;
     let lastRestartReqAt = 0;
     let isRestartingIce = false;
     let iceRestartCount = 0;
+    let lastIceRestartAt = 0;
+    let connectedAtMs = 0;
+    let hadInboundMedia = false;
+    let lastFlowOkAt = 0;
+    let lastInboundAudioBytes = -1;
+    let lastOutboundAudioBytes = -1;
+    let inboundStallTicks = 0;
+    let outboundStallTicks = 0;
+    let micRecovering = false;
+    let peerConnectedFired = false;
     let keepAliveTimer: any = null;
+    let watchdogTimer: any = null;
     let disconnectedTimer: any = null;
     let wakeLockSentinel: any = null;
-    let audioKeepAliveCtx: AudioContext | null = null;
 
     const acquireWakeLock = async () => {
       try {
@@ -111,9 +152,9 @@ export default function WebRtcFallbackRoom({
     const startAudioContextKeepAlive = () => {
       try {
         const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
-        if (!Ctx || audioKeepAliveCtx) return;
+        if (!Ctx || audioKeepAliveCtxRef.current) return;
         const ctx: AudioContext = new Ctx();
-        audioKeepAliveCtx = ctx;
+        audioKeepAliveCtxRef.current = ctx;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         gain.gain.value = 0.00001;
@@ -127,10 +168,67 @@ export default function WebRtcFallbackRoom({
       } catch {}
     };
 
+    const attemptPlayMedia = () => {
+      try {
+        const ctx = audioKeepAliveCtxRef.current;
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+      } catch {}
+
+      const stream = remoteStreamRef.current;
+      if (!stream) return;
+
+      if (!isAudioCall && remoteVideoRef.current) {
+        const vidEl = remoteVideoRef.current;
+        if (vidEl.srcObject !== stream) {
+          vidEl.srcObject = stream;
+        }
+        // Keep remote audio separate from muted-autoplay <video> when unmuted autoplay fails
+        if (remoteAudioRef.current) {
+          const audioOnly = new MediaStream(stream.getAudioTracks());
+          if (audioOnly.getAudioTracks().length > 0 && remoteAudioRef.current.srcObject !== audioOnly) {
+            remoteAudioRef.current.srcObject = audioOnly;
+          }
+        }
+        vidEl.muted = true;
+        vidEl.play?.().catch(() => {});
+
+        if (remoteAudioRef.current && remoteAudioRef.current.srcObject) {
+          remoteAudioRef.current.muted = false;
+          remoteAudioRef.current.volume = 1.0;
+          const p = remoteAudioRef.current.play?.();
+          if (p && typeof p.then === 'function') {
+            p.then(() => setAudioUnlockNeeded(false)).catch(() => setAudioUnlockNeeded(true));
+          }
+        }
+      } else if (remoteAudioRef.current) {
+        const audEl = remoteAudioRef.current;
+        if (audEl.srcObject !== stream) {
+          audEl.srcObject = stream;
+        }
+        audEl.muted = false;
+        audEl.volume = 1.0;
+        const p = audEl.play?.();
+        if (p && typeof p.then === 'function') {
+          p.then(() => setAudioUnlockNeeded(false)).catch(() => setAudioUnlockNeeded(true));
+        }
+      }
+    };
+
+    const onGlobalUserGesture = () => {
+      startAudioContextKeepAlive();
+      attemptPlayMedia();
+    };
+
     const cleanupMedia = () => {
       if (keepAliveTimer) {
         clearInterval(keepAliveTimer);
         keepAliveTimer = null;
+      }
+      if (watchdogTimer) {
+        clearInterval(watchdogTimer);
+        watchdogTimer = null;
       }
       if (disconnectedTimer) {
         clearTimeout(disconnectedTimer);
@@ -141,8 +239,8 @@ export default function WebRtcFallbackRoom({
         wakeLockSentinel = null;
       } catch {}
       try {
-        audioKeepAliveCtx?.close?.().catch?.(() => {});
-        audioKeepAliveCtx = null;
+        audioKeepAliveCtxRef.current?.close?.().catch?.(() => {});
+        audioKeepAliveCtxRef.current = null;
       } catch {}
       try {
         dataChannelRef.current?.close();
@@ -163,6 +261,7 @@ export default function WebRtcFallbackRoom({
         if (localVideoRef.current) localVideoRef.current.srcObject = null;
         if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
         if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
+        remoteStreamRef.current = null;
       } catch {}
     };
 
@@ -188,9 +287,11 @@ export default function WebRtcFallbackRoom({
     const onVisibilityChange = () => {
       if (!document.hidden && !cancelled && !ending) {
         acquireWakeLock();
-        if (audioKeepAliveCtx && audioKeepAliveCtx.state === 'suspended') {
-          audioKeepAliveCtx.resume().catch(() => {});
+        const ctx = audioKeepAliveCtxRef.current;
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
         }
+        attemptPlayMedia();
       }
     };
 
@@ -206,6 +307,9 @@ export default function WebRtcFallbackRoom({
       window.addEventListener('pagehide', cleanupMedia);
       window.addEventListener('beforeunload', cleanupMedia);
       document.addEventListener('visibilitychange', onVisibilityChange);
+      document.addEventListener('pointerdown', onGlobalUserGesture, { passive: true });
+      document.addEventListener('touchstart', onGlobalUserGesture, { passive: true });
+      document.addEventListener('keydown', onGlobalUserGesture, { passive: true });
     }
 
     const startRtc = async () => {
@@ -219,8 +323,10 @@ export default function WebRtcFallbackRoom({
           });
         } catch (mediaErr) {
           if (!isAudioCall) {
-            // Fallback to audio-only if camera fails
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+              video: false,
+            });
             setCamOff(true);
           } else {
             throw mediaErr;
@@ -232,7 +338,7 @@ export default function WebRtcFallbackRoom({
         }
         startAudioContextKeepAlive();
         localStreamRef.current = stream;
-        if (localVideoRef.current && !isAudioCall) {
+        if (localVideoRef.current && !isAudioCall && stream.getVideoTracks().length > 0) {
           localVideoRef.current.srcObject = stream;
         }
 
@@ -249,60 +355,86 @@ export default function WebRtcFallbackRoom({
           pc.addTrack(track, stream);
         });
 
-        const attemptPlayMedia = () => {
-          if (audioKeepAliveCtx && audioKeepAliveCtx.state === 'suspended') {
-            audioKeepAliveCtx.resume().catch(() => {});
-          }
-          const targetEl = !isAudioCall ? remoteVideoRef.current : remoteAudioRef.current;
-          if (!targetEl || !targetEl.srcObject) return;
-          try {
-            targetEl.muted = false;
-            targetEl.volume = 1.0;
-            const playPromise = targetEl.play?.();
-            if (playPromise && typeof playPromise.then === 'function') {
-              playPromise
-                .then(() => setAudioUnlockNeeded(false))
-                .catch(() => setAudioUnlockNeeded(true));
-            }
-          } catch {
-            setAudioUnlockNeeded(true);
-          }
-        };
-
         const remoteStream = new MediaStream();
+        remoteStreamRef.current = remoteStream;
         pc.ontrack = (event) => {
           const addUnique = (t: MediaStreamTrack) => {
             if (t.kind === 'audio') t.enabled = true;
+            if (t.kind === 'video') setHasRemoteVideo(true);
             if (!remoteStream.getTracks().some((rt) => rt.id === t.id)) {
               remoteStream.addTrack(t);
             }
           };
           event.streams.forEach((s) => s.getTracks().forEach(addUnique));
           if (event.track) addUnique(event.track);
-          if (!isAudioCall && remoteVideoRef.current) {
-            if (remoteAudioRef.current) {
-              remoteAudioRef.current.muted = true;
-              remoteAudioRef.current.pause?.();
-              remoteAudioRef.current.srcObject = null;
-            }
-            remoteVideoRef.current.srcObject = remoteStream;
-          } else if (remoteAudioRef.current) {
-            remoteAudioRef.current.srcObject = remoteStream;
-          }
           attemptPlayMedia();
-          setPeerConnected(true);
-          setStatusText('Connected');
         };
 
         const roomRef = doc(db, 'webrtc_rooms', roomID);
         const offerCandidatesCol = collection(roomRef, 'offerCandidates');
         const answerCandidatesCol = collection(roomRef, 'answerCandidates');
 
+        const flushRemoteCandidates = async () => {
+          if (!pc.remoteDescription) return;
+          const epochsToFlush = offerEpoch ? [offerEpoch, 0] : [0];
+          for (const epKey of Array.from(futureIceByEpoch.keys())) {
+            if (offerEpoch && epKey > 0 && epKey < offerEpoch) {
+              futureIceByEpoch.delete(epKey);
+            }
+          }
+          for (const epKey of epochsToFlush) {
+            const buffered = futureIceByEpoch.get(epKey) || [];
+            if (buffered.length > 0) {
+              futureIceByEpoch.delete(epKey);
+              buffered.forEach((entry) => {
+                seenCandidates.add(entry.id);
+                pendingRemoteIce.push(entry.cand);
+              });
+            }
+          }
+          while (pendingRemoteIce.length > 0) {
+            const c = pendingRemoteIce.shift()!;
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(c));
+            } catch {}
+          }
+        };
+
+        const queueCandidateForEpoch = async (docId: string, d: any) => {
+          const candEpoch = Number(d?.epoch || 0);
+          if (offerEpoch && candEpoch && candEpoch < offerEpoch) {
+            seenCandidates.add(docId);
+            return;
+          }
+          if (!pc.remoteDescription || !offerEpoch || (candEpoch && candEpoch !== offerEpoch)) {
+            const key = candEpoch || 0;
+            const list = futureIceByEpoch.get(key) || [];
+            if (!list.some((item) => item.id === docId)) {
+              list.push({ id: docId, cand: d as RTCIceCandidateInit });
+              futureIceByEpoch.set(key, list);
+            }
+            return;
+          }
+          seenCandidates.add(docId);
+          try {
+            await pc.addIceCandidate(new RTCIceCandidate(d));
+          } catch {}
+        };
+
         const performCustomerIceRestart = async () => {
-          if (cancelled || ending || role !== 'customer' || isRestartingIce || iceRestartCount >= 6) {
+          const now = Date.now();
+          if (
+            cancelled ||
+            ending ||
+            role !== 'customer' ||
+            iceRestartCount >= 8 ||
+            (isRestartingIce && now - lastIceRestartAt < 8000) ||
+            now - lastIceRestartAt < 8000
+          ) {
             return;
           }
           isRestartingIce = true;
+          lastIceRestartAt = now;
           iceRestartCount += 1;
           try {
             offerEpoch = Math.max(Date.now(), offerEpoch + 1);
@@ -345,6 +477,120 @@ export default function WebRtcFallbackRoom({
           setDoc(roomRef, { restartRequestedAt: Date.now() }, { merge: true }).catch(() => {});
         };
 
+        const recoverMicTrackIfEnded = async () => {
+          if (cancelled || ending || micMutedRef.current || micRecovering || !pcRef.current) return;
+          const curAudio = localStreamRef.current?.getAudioTracks?.()?.[0];
+          if (curAudio && curAudio.readyState === 'live') {
+            if (!curAudio.enabled) curAudio.enabled = true;
+            return;
+          }
+          micRecovering = true;
+          try {
+            const fresh = await navigator.mediaDevices.getUserMedia({
+              audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+              video: false,
+            });
+            const freshTrack = fresh.getAudioTracks()[0];
+            if (!freshTrack || cancelled || ending || !pcRef.current) return;
+            freshTrack.enabled = !micMutedRef.current;
+            if (localStreamRef.current) {
+              if (curAudio) {
+                try {
+                  localStreamRef.current.removeTrack(curAudio);
+                  curAudio.stop();
+                } catch {}
+              }
+              localStreamRef.current.addTrack(freshTrack);
+            } else {
+              localStreamRef.current = fresh;
+            }
+            const sender = pcRef.current.getSenders().find((s) => (s.track ? s.track.kind === 'audio' : true));
+            if (sender?.replaceTrack) {
+              await sender.replaceTrack(freshTrack);
+            } else {
+              pcRef.current.addTrack(freshTrack, localStreamRef.current);
+            }
+          } catch {} finally {
+            micRecovering = false;
+          }
+        };
+
+        const startMediaAndRtpWatchdog = () => {
+          if (watchdogTimer) clearInterval(watchdogTimer);
+          watchdogTimer = setInterval(async () => {
+            if (cancelled || ending || !pcRef.current) return;
+            try {
+              const ctx = audioKeepAliveCtxRef.current;
+              if (ctx && ctx.state === 'suspended') {
+                ctx.resume().catch(() => {});
+              }
+              if (remoteStreamRef.current) {
+                remoteStreamRef.current.getAudioTracks().forEach((t) => {
+                  if (!t.enabled) t.enabled = true;
+                });
+                if (remoteAudioRef.current?.paused) {
+                  attemptPlayMedia();
+                }
+              }
+            } catch {}
+
+            recoverMicTrackIfEnded();
+
+            try {
+              const stats = await pcRef.current.getStats();
+              if (cancelled || ending || !pcRef.current) return;
+              let inBytes = 0;
+              let outBytes = 0;
+              let hasIn = false;
+              let hasOut = false;
+              stats.forEach((report: any) => {
+                if (!report) return;
+                const k = report.kind || report.mediaType;
+                if (report.type === 'inbound-rtp' && k === 'audio') {
+                  hasIn = true;
+                  inBytes += Number(report.bytesReceived || 0);
+                } else if (report.type === 'outbound-rtp' && k === 'audio') {
+                  hasOut = true;
+                  outBytes += Number(report.bytesSent || 0);
+                }
+              });
+
+              const now = Date.now();
+              if (hasIn && inBytes > 0) hadInboundMedia = true;
+              if (hasIn && lastInboundAudioBytes >= 0) {
+                if (inBytes > lastInboundAudioBytes) {
+                  inboundStallTicks = 0;
+                  lastFlowOkAt = now;
+                } else if (hadInboundMedia) {
+                  inboundStallTicks += 1;
+                }
+              }
+              if (hasIn) lastInboundAudioBytes = inBytes;
+
+              if (hasOut && lastOutboundAudioBytes >= 0) {
+                if (outBytes > lastOutboundAudioBytes) {
+                  outboundStallTicks = 0;
+                  lastFlowOkAt = now;
+                } else if (!micMutedRef.current && connectedAtMs && now - connectedAtMs > 6000) {
+                  outboundStallTicks += 1;
+                }
+              }
+              if (hasOut) lastOutboundAudioBytes = outBytes;
+
+              if (lastFlowOkAt && now - lastFlowOkAt < 4000 && iceRestartCount > 0 && now - lastIceRestartAt > 15000) {
+                iceRestartCount = 0;
+              }
+
+              if ((inboundStallTicks >= 4 || outboundStallTicks >= 4) && (hadInboundMedia || (connectedAtMs && now - connectedAtMs > 12000))) {
+                inboundStallTicks = 0;
+                outboundStallTicks = 0;
+                attemptPlayMedia();
+                requestIceRestart();
+              }
+            } catch {}
+          }, 2000);
+        };
+
         const attachDataChannel = (ch: RTCDataChannel) => {
           dataChannelRef.current = ch;
           ch.onopen = () => {
@@ -385,10 +631,17 @@ export default function WebRtcFallbackRoom({
               clearTimeout(disconnectedTimer);
               disconnectedTimer = null;
             }
+            if (!connectedAtMs) connectedAtMs = Date.now();
+            lastFlowOkAt = Date.now();
             isRestartingIce = false;
             iceRestartCount = 0;
             setPeerConnected(true);
             setStatusText('Connected');
+            attemptPlayMedia();
+            if (!peerConnectedFired) {
+              peerConnectedFired = true;
+              onPeerConnectedRef.current?.();
+            }
           } else if (st === 'disconnected') {
             if (!disconnectedTimer) {
               disconnectedTimer = setTimeout(() => {
@@ -407,7 +660,11 @@ export default function WebRtcFallbackRoom({
               disconnectedTimer = null;
             }
             setPeerConnected(false);
-            setStatusText('Reconnecting audio/video...');
+            setStatusText(
+              iceRestartCount >= 3
+                ? 'Reconnecting across mobile network... Check Wi-Fi/Cellular signal'
+                : 'Reconnecting audio/video...'
+            );
             requestIceRestart();
           }
         };
@@ -431,15 +688,7 @@ export default function WebRtcFallbackRoom({
           } catch {}
         };
 
-        const flushRemoteCandidates = async () => {
-          if (!pc.remoteDescription) return;
-          while (pendingRemoteIce.length > 0) {
-            const c = pendingRemoteIce.shift()!;
-            try {
-              await pc.addIceCandidate(new RTCIceCandidate(c));
-            } catch {}
-          }
-        };
+        startMediaAndRtpWatchdog();
 
         if (role === 'customer') {
           try {
@@ -453,6 +702,7 @@ export default function WebRtcFallbackRoom({
             }
           } catch {}
           offerEpoch = Date.now();
+          lastIceRestartAt = offerEpoch;
           setStatusText('Waiting for astrologer to join room...');
           const offer = await pc.createOffer({
             offerToReceiveAudio: true,
@@ -500,16 +750,7 @@ export default function WebRtcFallbackRoom({
           const unsubCand = onSnapshot(answerCandidatesCol, async (snap) => {
             for (const change of snap.docChanges()) {
               if (change.type !== 'added' || seenCandidates.has(change.doc.id)) continue;
-              seenCandidates.add(change.doc.id);
-              const d = change.doc.data();
-              if (d.epoch && d.epoch !== offerEpoch) continue;
-              if (pc.remoteDescription) {
-                try {
-                  await pc.addIceCandidate(new RTCIceCandidate(d));
-                } catch {}
-              } else {
-                pendingRemoteIce.push(d as RTCIceCandidateInit);
-              }
+              await queueCandidateForEpoch(change.doc.id, change.doc.data());
             }
           });
           unsubs.push(unsubCand);
@@ -545,17 +786,11 @@ export default function WebRtcFallbackRoom({
                 },
                 { merge: true }
               );
-              // Fetch any existing offerCandidates right away
               const existingSnap = await getDocs(offerCandidatesCol);
-              existingSnap.forEach(async (docSnap) => {
-                if (seenCandidates.has(docSnap.id)) return;
-                seenCandidates.add(docSnap.id);
-                const c = docSnap.data();
-                if (c.epoch && c.epoch !== ep) return;
-                try {
-                  await pc.addIceCandidate(new RTCIceCandidate(c));
-                } catch {}
-              });
+              for (const docSnap of existingSnap.docs) {
+                if (seenCandidates.has(docSnap.id)) continue;
+                await queueCandidateForEpoch(docSnap.id, docSnap.data());
+              }
               await flushRemoteCandidates();
             } catch {}
           };
@@ -570,16 +805,7 @@ export default function WebRtcFallbackRoom({
           const unsubCand = onSnapshot(offerCandidatesCol, async (snap) => {
             for (const change of snap.docChanges()) {
               if (change.type !== 'added' || seenCandidates.has(change.doc.id)) continue;
-              seenCandidates.add(change.doc.id);
-              const d = change.doc.data();
-              if (offerEpoch && d.epoch && d.epoch !== offerEpoch) continue;
-              if (pc.remoteDescription) {
-                try {
-                  await pc.addIceCandidate(new RTCIceCandidate(d));
-                } catch {}
-              } else {
-                pendingRemoteIce.push(d as RTCIceCandidateInit);
-              }
+              await queueCandidateForEpoch(change.doc.id, change.doc.data());
             }
           });
           unsubs.push(unsubCand);
@@ -599,6 +825,9 @@ export default function WebRtcFallbackRoom({
         window.removeEventListener('pagehide', cleanupMedia);
         window.removeEventListener('beforeunload', cleanupMedia);
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        document.removeEventListener('pointerdown', onGlobalUserGesture);
+        document.removeEventListener('touchstart', onGlobalUserGesture);
+        document.removeEventListener('keydown', onGlobalUserGesture);
         if ((window as any).__apSendRtcEnd) {
           delete (window as any).__apSendRtcEnd;
         }
@@ -644,8 +873,17 @@ export default function WebRtcFallbackRoom({
   };
 
   const handleUnlockAudio = () => {
-    const targetEl = !isAudioCall ? remoteVideoRef.current : remoteAudioRef.current;
-    if (!targetEl) return;
+    try {
+      const ctx = audioKeepAliveCtxRef.current;
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    } catch {}
+    const targetEl = remoteAudioRef.current || remoteVideoRef.current;
+    if (!targetEl) {
+      setAudioUnlockNeeded(false);
+      return;
+    }
     try {
       targetEl.muted = false;
       targetEl.volume = 1.0;
@@ -669,9 +907,9 @@ export default function WebRtcFallbackRoom({
         <button
           type="button"
           onClick={handleUnlockAudio}
-          className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-[#C9952B] text-black text-xs font-extrabold shadow-lg cursor-pointer"
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-[#C9952B] text-black text-xs font-extrabold shadow-lg cursor-pointer animate-pulse"
         >
-          Tap to Enable Call Audio
+          🔊 Tap to Enable Call Audio
         </button>
       )}
 
@@ -680,11 +918,12 @@ export default function WebRtcFallbackRoom({
           ref={remoteVideoRef}
           autoPlay
           playsInline
-          className={`w-full h-full object-cover ${peerConnected ? 'opacity-100' : 'opacity-20'}`}
+          muted
+          className={`w-full h-full object-cover ${peerConnected && hasRemoteVideo ? 'opacity-100' : 'opacity-20'}`}
         />
       )}
 
-      {(!peerConnected || isAudioCall) && (
+      {(!peerConnected || isAudioCall || !hasRemoteVideo) && (
         <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
           <div className="w-24 h-24 rounded-full bg-[#C9952B]/20 border-2 border-[#C9952B] flex items-center justify-center text-3xl font-bold text-[#FDE68A] mb-4">
             {role === 'customer' ? '🔮' : '🙏'}

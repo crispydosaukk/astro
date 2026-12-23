@@ -355,7 +355,6 @@ export default function CallPage() {
             ? Math.max(1, Math.ceil((acceptedAtMsRef.current + fetchedDuration * 60 * 1000 - Date.now()) / 1000))
             : fetchedDuration * 60;
         setInitialTimeLeft((prev) => (prev !== null ? prev : computedLeft));
-        void triggerStartBillingOnce(consultationId, isCustomer);
       };
 
       try {
@@ -1062,6 +1061,21 @@ export default function CallPage() {
             role={isAstrologerUser ? 'astrologer' : 'customer'}
             userName={rtcUserName}
             isAudioCall={rtcAudioOnly}
+            onPeerConnected={async () => {
+              if (!activeConsultationId || isAstrologerUser || useNativeBilling || startBillingTriggeredRef.current) {
+                return;
+              }
+              startBillingTriggeredRef.current = true;
+              try {
+                await fetch('/api/start-call-billing', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ consultationId: activeConsultationId }),
+                });
+              } catch (error) {
+                console.error('Error starting billing:', error);
+              }
+            }}
             onPeerEnded={(endedBy) => {
               endedLocallyRef.current = true;
               if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {

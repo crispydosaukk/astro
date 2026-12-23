@@ -1016,6 +1016,49 @@ export default function AdminSettings() {
                   Secret key used to generate room tokens.
                 </p>
               </div>
+
+              <div className="pt-4 border-t border-border space-y-4">
+                <div>
+                  <h4 className="text-sm font-bold text-foreground">Direct WebRTC TURN Relay (Cross-Network Web ↔ Mobile Calls)</h4>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Recommended when using Direct WebRTC across mobile hotspots, Airtel/Jio 5G CGNAT, or strict firewalls (e.g. Metered.ca free 500GB/mo TURN or custom ICE JSON).
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-foreground">Metered TURN Domain</label>
+                    <input
+                      type="text"
+                      value={settings.meteredAppDomain || ''}
+                      onChange={(e) => setSettings({ ...settings, meteredAppDomain: e.target.value })}
+                      placeholder="e.g. yourapp.metered.live"
+                      autoComplete="off"
+                      className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all font-mono text-sm"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-foreground">Metered Secret / API Key</label>
+                    <input
+                      type={showSecret ? 'text' : 'password'}
+                      value={settings.meteredApiKey || ''}
+                      onChange={(e) => setSettings({ ...settings, meteredApiKey: e.target.value })}
+                      placeholder="Metered API Key"
+                      autoComplete="off"
+                      className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all font-mono text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-foreground">Custom ICE / TURN Servers JSON (Optional)</label>
+                  <textarea
+                    rows={3}
+                    value={settings.webrtcIceServers || ''}
+                    onChange={(e) => setSettings({ ...settings, webrtcIceServers: e.target.value })}
+                    placeholder='[{"urls":"turn:relay.example.com:443","username":"...","credential":"..."}]'
+                    className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground focus:ring-2 focus:ring-accent focus:border-accent outline-none transition-all font-mono text-xs"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 

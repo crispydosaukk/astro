@@ -18,6 +18,9 @@ export interface GlobalSettings {
   stripePublishableKey?: string;
   zegoAppId?: string;
   zegoServerSecret?: string;
+  webrtcIceServers?: string;
+  meteredAppDomain?: string;
+  meteredApiKey?: string;
   openaiApiKey?: string;
   msg91SenderId?: string;
   msg91StatusTemplateId?: string;
