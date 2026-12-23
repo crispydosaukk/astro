@@ -67,6 +67,10 @@ export default function WebRtcFallbackRoom({
   const dataChannelRef = useRef<RTCDataChannel | null>(null);
   const onPeerEndedRef = useRef(onPeerEnded);
   onPeerEndedRef.current = onPeerEnded;
+  const onEndCallRef = useRef(onEndCall);
+  onEndCallRef.current = onEndCall;
+  const userNameRef = useRef(userName);
+  userNameRef.current = userName;
 
   const [statusText, setStatusText] = useState('Connecting camera & microphone...');
   const [peerConnected, setPeerConnected] = useState(false);
@@ -177,7 +181,7 @@ export default function WebRtcFallbackRoom({
       if (onPeerEndedRef.current) {
         onPeerEndedRef.current(endedBy);
       } else {
-        onEndCall();
+        onEndCallRef.current();
       }
     };
 
@@ -317,7 +321,7 @@ export default function WebRtcFallbackRoom({
                 status: 'active',
                 offer: { type: offer.type, sdp: offer.sdp, epoch: offerEpoch },
                 answer: null,
-                customerName: userName,
+                customerName: userNameRef.current,
                 updatedAt: serverTimestamp(),
               },
               { merge: true }
@@ -462,7 +466,7 @@ export default function WebRtcFallbackRoom({
             status: 'active',
             offer: { type: offer.type, sdp: offer.sdp, epoch: offerEpoch },
             answer: null,
-            customerName: userName,
+            customerName: userNameRef.current,
             updatedAt: serverTimestamp(),
           });
 
@@ -536,7 +540,7 @@ export default function WebRtcFallbackRoom({
                 roomRef,
                 {
                   answer: { type: answer.type, sdp: answer.sdp, epoch: ep },
-                  astrologerName: userName,
+                  astrologerName: userNameRef.current,
                   updatedAt: serverTimestamp(),
                 },
                 { merge: true }
@@ -601,7 +605,7 @@ export default function WebRtcFallbackRoom({
       }
       cleanupMedia();
     };
-  }, [roomID, role, isAudioCall, userName]);
+  }, [roomID, role, isAudioCall]);
 
   const toggleMic = () => {
     const next = !micMuted;

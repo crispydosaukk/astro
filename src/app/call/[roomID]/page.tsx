@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useUserData } from '@/lib/useUserData';
 import { useAstrologerSession } from '@/lib/useAstrologerSession';
@@ -56,6 +56,73 @@ function normalizeBirthDobStr(raw?: string | null): string {
   return s;
 }
 
+const CallCountdownPill = React.memo(function CallCountdownPill({
+  initialSeconds,
+  isJoined,
+  onExpire,
+}: {
+  initialSeconds: number | null;
+  isJoined: boolean;
+  onExpire: () => void;
+}) {
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(initialSeconds);
+  const endAtMsRef = useRef<number | null>(null);
+  const expiredRef = useRef(false);
+  const onExpireRef = useRef(onExpire);
+  onExpireRef.current = onExpire;
+
+  useEffect(() => {
+    if (initialSeconds !== null && endAtMsRef.current === null) {
+      setSecondsLeft(initialSeconds);
+    }
+  }, [initialSeconds]);
+
+  useEffect(() => {
+    if (!isJoined || initialSeconds === null) {
+      endAtMsRef.current = null;
+      expiredRef.current = false;
+      return;
+    }
+
+    if (endAtMsRef.current === null) {
+      endAtMsRef.current = Date.now() + initialSeconds * 1000;
+    }
+
+    const tick = () => {
+      if (endAtMsRef.current === null || expiredRef.current) return;
+      const next = Math.max(0, Math.ceil((endAtMsRef.current - Date.now()) / 1000));
+      setSecondsLeft((prev) => (prev === next ? prev : next));
+      if (next <= 0) {
+        expiredRef.current = true;
+        onExpireRef.current();
+      }
+    };
+
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [isJoined, initialSeconds]);
+
+  if (secondsLeft === null) return null;
+
+  return (
+    <div className="flex items-center gap-2">
+      <div
+        className={`w-2 h-2 rounded-full ${secondsLeft < 60 ? 'bg-red-500 animate-pulse' : 'bg-green-500 animate-pulse'}`}
+      />
+      <span
+        className={`font-mono font-bold text-lg ${secondsLeft < 60 ? 'text-red-400' : 'text-white'}`}
+      >
+        {Math.floor(secondsLeft / 60)
+          .toString()
+          .padStart(2, '0')}
+        :{(secondsLeft % 60).toString().padStart(2, '0')}
+      </span>
+      <span className="text-white/70 text-xs">Remaining</span>
+    </div>
+  );
+});
+
 export default function CallPage() {
   const { roomID } = useParams();
   const searchParams = useSearchParams();
@@ -73,6 +140,14 @@ export default function CallPage() {
   const hasActiveIdentity = isEmbedMode || Boolean(user) || Boolean(astroSessionId);
   const waitAuthLoading = !isEmbedMode && !astroSessionId && !user && (loading || !astroSessionReady);
   const router = useRouter();
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  const userRef = useRef(user);
+  userRef.current = user;
+  const userDataRef = useRef(userData);
+  userDataRef.current = userData;
+  const astroSessionNameRef = useRef(astroSessionName);
+  astroSessionNameRef.current = astroSessionName;
   const containerRef = useRef<HTMLDivElement>(null);
   const zpRef = useRef<any>(null);
   const [initFailed, setInitFailed] = useState(false);
@@ -80,7 +155,7 @@ export default function CallPage() {
   const [rtcAudioOnly, setRtcAudioOnly] = useState(paramType === 'call' || paramType === 'audio');
   const [rtcUserName, setRtcUserName] = useState(paramName || astroSessionName || 'User');
   const [durationLimit, setDurationLimit] = useState<number | null>(null);
-  const [timeLeft, setTimeLeft] = useState<number | null>(null);
+  const [initialTimeLeft, setInitialTimeLeft] = useState<number | null>(null);
   const [isJoined, setIsJoined] = useState(false);
   const isJoinedRef = useRef(false);
   const endedLocallyRef = useRef(false);
@@ -120,6 +195,8 @@ export default function CallPage() {
   const [kundliChartDiv, setKundliChartDiv] = useState<'D1' | 'D9'>('D1');
   const [loadingCustomerKundli, setLoadingCustomerKundli] = useState(false);
   const [editingCustomerBirth, setEditingCustomerBirth] = useState(false);
+  const editingCustomerBirthRef = useRef(false);
+  editingCustomerBirthRef.current = editingCustomerBirth;
   const [birthDraft, setBirthDraft] = useState({ name: '', dob: '', tob: '12:00 PM', pob: 'New Delhi, India' });
 
   // Real-time listener for consultation status changes (e.g. if ended by recipient)
@@ -277,7 +354,7 @@ export default function CallPage() {
           acceptedAtMsRef.current && Math.abs(Date.now() - acceptedAtMsRef.current) < 120000
             ? Math.max(1, Math.ceil((acceptedAtMsRef.current + fetchedDuration * 60 * 1000 - Date.now()) / 1000))
             : fetchedDuration * 60;
-        setTimeLeft((prev) => (prev !== null ? prev : computedLeft));
+        setInitialTimeLeft((prev) => (prev !== null ? prev : computedLeft));
         void triggerStartBillingOnce(consultationId, isCustomer);
       };
 
@@ -358,10 +435,10 @@ export default function CallPage() {
         }
         setRtcUserName(
           paramName ||
-            (resolvedAstrologerRole ? astroSessionName : '') ||
-            userData?.name ||
-            user?.displayName ||
-            user?.email ||
+            (resolvedAstrologerRole ? astroSessionNameRef.current : '') ||
+            userDataRef.current?.name ||
+            userRef.current?.displayName ||
+            userRef.current?.email ||
             'User'
         );
 
@@ -385,16 +462,16 @@ export default function CallPage() {
 
         const appID = parseInt(rawAppId.toString(), 10);
 
-        const baseUid = user?.uid || astroSessionId || paramUid || `app_${paramRole || 'user'}`;
+        const baseUid = userRef.current?.uid || astroSessionId || paramUid || `app_${paramRole || 'user'}`;
         // Add a random string to userID so reconnection never triggers duplicate login kick
         const uniqueUserID = `${baseUid}_${Math.floor(Math.random() * 10000)}`;
 
         const userName =
           paramName ||
-          (resolvedAstrologerRole ? astroSessionName : '') ||
-          userData?.name ||
-          user?.displayName ||
-          user?.email ||
+          (resolvedAstrologerRole ? astroSessionNameRef.current : '') ||
+          userDataRef.current?.name ||
+          userRef.current?.displayName ||
+          userRef.current?.email ||
           'User';
         setRtcUserName(userName);
 
@@ -457,7 +534,7 @@ export default function CallPage() {
                 acceptedAtMsRef.current && Math.abs(Date.now() - acceptedAtMsRef.current) < 120000
                   ? Math.max(1, Math.ceil((acceptedAtMsRef.current + fetchedDuration * 60 * 1000 - Date.now()) / 1000))
                   : fetchedDuration * 60;
-              setTimeLeft(computedLeft);
+              setInitialTimeLeft(computedLeft);
             }
 
             void triggerStartBillingOnce(consultationId, isCustomer);
@@ -539,7 +616,7 @@ export default function CallPage() {
       }
       destroyCallMedia();
     };
-  }, [roomID, user, userData, waitAuthLoading, hasActiveIdentity, astroSessionId, astroSessionName, router, isEmbedMode, paramRole, paramUid, paramName, paramType, paramDuration, useNativeBilling]);
+  }, [roomID, waitAuthLoading, hasActiveIdentity, astroSessionId, isEmbedMode, paramRole, paramUid, paramName, paramType, paramDuration, useNativeBilling]);
 
   // Fetch Customer Profile & Reports for Astrologer during active call
   const computeCustomerBirthKundli = async (
@@ -598,7 +675,9 @@ export default function CallPage() {
         .toString()
         .trim() || 'Male';
 
-    setBirthDraft({ name: resolvedName, dob: resolvedDob, tob: resolvedTob, pob: resolvedPob });
+    if (birthInput || !editingCustomerBirthRef.current) {
+      setBirthDraft({ name: resolvedName, dob: resolvedDob, tob: resolvedTob, pob: resolvedPob });
+    }
 
     if (!resolvedDob) {
       setCustomerKundliChart(null);
@@ -657,18 +736,20 @@ export default function CallPage() {
   };
 
   useEffect(() => {
-    const hasAstroAccess = isAstrologerRoleState === true || paramRole === 'astrologer';
-    if (hasAstroAccess && targetCustomerId) {
+    const canViewOwnOrCustomer =
+      isAstrologerRoleState === true ||
+      paramRole === 'astrologer' ||
+      (Boolean(targetCustomerId) && targetCustomerId === user?.uid);
+    if (canViewOwnOrCustomer && targetCustomerId) {
       fetchCustomerData(targetCustomerId);
     }
-  }, [isAstrologerRoleState, paramRole, targetCustomerId]);
+  }, [isAstrologerRoleState, paramRole, targetCustomerId, user?.uid]);
 
   useEffect(() => {
-    const hasAstroAccess = isAstrologerRoleState === true || paramRole === 'astrologer';
-    if (hasAstroAccess && (consultationBirthInfo?.dob || customerDetails?.dob || customerReports.length > 0)) {
+    if (consultationBirthInfo?.dob || customerDetails?.dob || customerReports.length > 0) {
       computeCustomerBirthKundli();
     }
-  }, [isAstrologerRoleState, paramRole, consultationBirthInfo, customerDetails, customerReports]);
+  }, [consultationBirthInfo, customerDetails, customerReports]);
 
   const fetchCustomerData = async (cId: string) => {
     setLoadingCustomerReports(true);
@@ -744,69 +825,42 @@ export default function CallPage() {
     }
   };
 
-  // Countdown timer (wall-clock anchored so interval does not reset on every render)
-  const timerEndAtMsRef = useRef<number | null>(null);
-  const hasTimeLeft = timeLeft !== null;
-
-  useEffect(() => {
-    if (!isJoined || !hasTimeLeft) {
-      timerEndAtMsRef.current = null;
+  const handleTimeExpired = useCallback(() => {
+    if (activeConsultationId && !useNativeBilling) {
+      const docRef = doc(db, 'consultations', activeConsultationId);
+      updateDoc(docRef, {
+        status: 'completed',
+        completedAt: new Date().toISOString(),
+        endedBy: 'system',
+      }).catch(console.error);
+    }
+    if (!useNativeBilling && roomID) {
+      setDoc(
+        doc(db, 'webrtc_rooms', String(roomID)),
+        { status: 'ended', endedBy: 'system', endedAt: new Date().toISOString() },
+        { merge: true }
+      ).catch(() => {});
+    }
+    if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
+      (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
       return;
     }
-
-    if (timerEndAtMsRef.current === null && timeLeft !== null) {
-      timerEndAtMsRef.current = Date.now() + timeLeft * 1000;
+    try {
+      (window as any).__apSendRtcEnd?.();
+      (window as any).__apStopCallAudio?.();
+    } catch {}
+    toast.info('Time limit completed. Your call session has ended.');
+    const isAstrologer =
+      paramRole === 'astrologer' ||
+      window.location.href.includes('astrologer') ||
+      userDataRef.current?.role === 'astrologer';
+    if (isAstrologer) {
+      routerRef.current.push('/astrologer-dashboard');
+    } else {
+      const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
+      setPostCallComplete((prev) => prev || { endedBy: 'system', durationSecs: elapsed });
     }
-
-    const handleTimeExpired = () => {
-      if (activeConsultationId && !useNativeBilling) {
-        const docRef = doc(db, 'consultations', activeConsultationId);
-        updateDoc(docRef, {
-          status: 'completed',
-          completedAt: new Date().toISOString(),
-          endedBy: 'system',
-        }).catch(console.error);
-      }
-      if (!useNativeBilling && roomID) {
-        setDoc(
-          doc(db, 'webrtc_rooms', String(roomID)),
-          { status: 'ended', endedBy: 'system', endedAt: new Date().toISOString() },
-          { merge: true }
-        ).catch(() => {});
-      }
-      if (isEmbedMode && typeof window !== 'undefined' && (window as any).ReactNativeWebView) {
-        (window as any).ReactNativeWebView.postMessage(JSON.stringify({ type: 'CALL_ENDED' }));
-        return;
-      }
-      try {
-        (window as any).__apSendRtcEnd?.();
-        (window as any).__apStopCallAudio?.();
-      } catch {}
-      toast.info('Time limit completed. Your call session has ended.');
-      const isAstrologer =
-        paramRole === 'astrologer' ||
-        window.location.href.includes('astrologer') ||
-        userData?.role === 'astrologer';
-      if (isAstrologer) {
-        router.push('/astrologer-dashboard');
-      } else {
-        const elapsed = Math.max(1, Math.round((Date.now() - callStartedAtMsRef.current) / 1000));
-        setPostCallComplete((prev) => prev || { endedBy: 'system', durationSecs: elapsed });
-      }
-    };
-
-    const timer = setInterval(() => {
-      if (timerEndAtMsRef.current === null) return;
-      const next = Math.max(0, Math.ceil((timerEndAtMsRef.current - Date.now()) / 1000));
-      setTimeLeft((prev) => (prev === next ? prev : next));
-      if (next <= 0) {
-        clearInterval(timer);
-        handleTimeExpired();
-      }
-    }, 500);
-
-    return () => clearInterval(timer);
-  }, [hasTimeLeft, isJoined, router, activeConsultationId, userData, isEmbedMode, paramRole]);
+  }, [activeConsultationId, useNativeBilling, roomID, isEmbedMode, paramRole]);
 
   // Separate 60-second billing interval (for Web calls; mobile handles billing natively when nativeBilling=1)
   useEffect(() => {
@@ -912,57 +966,45 @@ export default function CallPage() {
   return (
     <div className="h-screen w-full bg-black overflow-hidden flex flex-col relative">
       {!isEmbedMode && isJoined && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[9999] bg-black/80 backdrop-blur-md px-6 py-2 rounded-full border border-white/20 shadow-xl flex items-center gap-4">
-          {timeLeft !== null && (
-            <div className="flex items-center gap-2">
-              <div
-                className={`w-2 h-2 rounded-full ${timeLeft < 60 ? 'bg-red-500 animate-pulse' : 'bg-green-500 animate-pulse'}`}
-              />
-              <span
-                className={`font-mono font-bold text-lg ${timeLeft < 60 ? 'text-red-400' : 'text-white'}`}
-              >
-                {Math.floor(timeLeft / 60)
-                  .toString()
-                  .padStart(2, '0')}
-                :{(timeLeft % 60).toString().padStart(2, '0')}
-              </span>
-              <span className="text-white/70 text-xs">Remaining</span>
-            </div>
-          )}
+        <div className="absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-[9999] max-w-[calc(100vw-1rem)] bg-black/80 backdrop-blur-md px-3 sm:px-6 py-2 rounded-2xl sm:rounded-full border border-white/20 shadow-xl flex flex-wrap items-center justify-center gap-2 sm:gap-4">
+          <CallCountdownPill
+            initialSeconds={initialTimeLeft}
+            isJoined={isJoined}
+            onExpire={handleTimeExpired}
+          />
 
-          {/* Astrologer Birth Kundli & Customer Reports Access Buttons */}
-          {isAstrologerUser && (targetCustomerId || consultationBirthInfo) && (
-            <>
-              <button
-                onClick={() => {
-                  setDrawerTab('kundli');
-                  setShowReportsDrawer(true);
-                  if (targetCustomerId && !customerDetails) fetchCustomerData(targetCustomerId);
-                }}
-                className="px-3.5 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-[#C9952B]/60 font-semibold text-xs rounded-full transition-all shadow-lg flex items-center gap-1.5 cursor-pointer"
-              >
-                <Compass size={14} className="text-[#C9952B]" />
-                <span>Birth Kundli</span>
-              </button>
-              {targetCustomerId && (
-                <button
-                  onClick={() => {
-                    setDrawerTab('reports');
-                    setShowReportsDrawer(true);
-                    fetchCustomerData(targetCustomerId);
-                  }}
-                  className="px-3.5 py-1.5 bg-[#C9952B] hover:bg-[#b08020] text-white font-semibold text-xs rounded-full transition-all shadow-lg flex items-center gap-1.5 cursor-pointer"
-                >
-                  <FileText size={14} />
-                  <span>Reports</span>
-                  {customerReports.length > 0 && (
-                    <span className="bg-black/40 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">
-                      {customerReports.length}
-                    </span>
-                  )}
-                </button>
+          {/* In-Call Birth Kundli (Both Customer & Astrologer) & Customer Reports (Astrologer) */}
+          {(targetCustomerId || consultationBirthInfo || !isAstrologerUser) && (
+            <button
+              onClick={() => {
+                setDrawerTab('kundli');
+                setShowReportsDrawer(true);
+                const cIdToLoad = targetCustomerId || (!isAstrologerUser ? user?.uid : null);
+                if (cIdToLoad && !customerDetails) fetchCustomerData(cIdToLoad);
+              }}
+              className="px-3 sm:px-3.5 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-[#C9952B]/60 font-semibold text-xs rounded-full transition-all shadow-lg flex items-center gap-1.5 cursor-pointer"
+            >
+              <Compass size={14} className="text-[#C9952B]" />
+              <span>Birth Kundli</span>
+            </button>
+          )}
+          {isAstrologerUser && targetCustomerId && (
+            <button
+              onClick={() => {
+                setDrawerTab('reports');
+                setShowReportsDrawer(true);
+                fetchCustomerData(targetCustomerId);
+              }}
+              className="px-3 sm:px-3.5 py-1.5 bg-[#C9952B] hover:bg-[#b08020] text-white font-semibold text-xs rounded-full transition-all shadow-lg flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileText size={14} />
+              <span>Reports</span>
+              {customerReports.length > 0 && (
+                <span className="bg-black/40 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+                  {customerReports.length}
+                </span>
               )}
-            </>
+            </button>
           )}
 
           <button
@@ -1088,7 +1130,12 @@ export default function CallPage() {
       {/* Slide-Over Side Drawer for Customer Birth Kundli, Profile & Reports (Astrologer Only) */}
       <AnimatePresence>
         {showReportsDrawer && (
-          <div className="fixed inset-0 z-[99999] flex justify-end bg-black/60 backdrop-blur-sm">
+          <div
+            onKeyDown={(e) => e.stopPropagation()}
+            onKeyUp={(e) => e.stopPropagation()}
+            onKeyPress={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[99999] flex justify-end bg-black/60 backdrop-blur-sm"
+          >
             <motion.div
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
@@ -1104,10 +1151,12 @@ export default function CallPage() {
                   </div>
                   <div>
                     <h3 className="font-bold text-base text-white">
-                      {customerKundliChart?.name || customerDetails?.name || consultationBirthInfo?.name || 'Customer Profile'}
+                      {customerKundliChart?.name || customerDetails?.name || consultationBirthInfo?.name || (isAstrologerUser ? 'Customer Profile' : 'My Birth Kundli')}
                     </h3>
                     <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                      Live Call Session Access (Audio/Video Stays Active)
+                      {isAstrologerUser
+                        ? 'Live Call Session Access (Audio/Video Stays Active)'
+                        : 'Live Birth Kundli View (Call Stays Active)'}
                     </span>
                   </div>
                 </div>
@@ -1120,7 +1169,7 @@ export default function CallPage() {
                 </button>
               </div>
 
-              {/* Drawer Mode Tabs: Customer Birth Kundli vs Reports */}
+              {/* Drawer Mode Tabs: Birth Kundli (+ Reports for Astrologer) */}
               <div className="px-4 sm:px-5 pt-3 pb-2 border-b border-white/10 bg-black/20 flex gap-2">
                 <button
                   onClick={() => setDrawerTab('kundli')}
@@ -1131,19 +1180,21 @@ export default function CallPage() {
                   }`}
                 >
                   <Compass size={14} />
-                  Customer Birth Kundli
+                  {isAstrologerUser ? 'Customer Birth Kundli' : 'Your Birth Kundli'}
                 </button>
-                <button
-                  onClick={() => setDrawerTab('reports')}
-                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    drawerTab === 'reports'
-                      ? 'bg-[#C9952B] text-black shadow'
-                      : 'bg-white/5 text-white/70 hover:bg-white/10'
-                  }`}
-                >
-                  <FileText size={14} />
-                  Reports ({customerReports.length})
-                </button>
+                {isAstrologerUser && (
+                  <button
+                    onClick={() => setDrawerTab('reports')}
+                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      drawerTab === 'reports'
+                        ? 'bg-[#C9952B] text-black shadow'
+                        : 'bg-white/5 text-white/70 hover:bg-white/10'
+                    }`}
+                  >
+                    <FileText size={14} />
+                    Reports ({customerReports.length})
+                  </button>
+                )}
               </div>
 
               {/* Drawer Content */}
@@ -1192,7 +1243,7 @@ export default function CallPage() {
                           />
                           <input
                             type="date"
-                            value={normalizeBirthDobStr(birthDraft.dob)}
+                            value={/^\d{4}-\d{2}-\d{2}$/.test(birthDraft.dob) ? birthDraft.dob : ''}
                             onChange={(e) => setBirthDraft((p) => ({ ...p, dob: e.target.value }))}
                             className="px-3 py-2 rounded-lg bg-black/40 border border-white/15 text-xs text-white"
                           />
@@ -1450,7 +1501,12 @@ export default function CallPage() {
       {/* Selected Report Content Modal (Over Zego Call) */}
       <AnimatePresence>
         {selectedReport && (
-          <div className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <div
+            onKeyDown={(e) => e.stopPropagation()}
+            onKeyUp={(e) => e.stopPropagation()}
+            onKeyPress={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[100000] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}

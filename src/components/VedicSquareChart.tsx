@@ -234,7 +234,7 @@ export default function VedicSquareChart({
                 <div
                   key={box.signName}
                   style={gridPosStyle}
-                  className={`relative p-2 sm:p-2.5 rounded-2xl flex flex-col justify-between transition-all border overflow-y-auto overflow-x-hidden no-scrollbar ${
+                  className={`relative min-h-0 min-w-0 p-1.5 sm:p-2.5 rounded-xl sm:rounded-2xl flex flex-col justify-between transition-all border overflow-y-auto overflow-x-hidden no-scrollbar ${
                     isLagnaBox
                       ? 'bg-[#C9952B]/15 border-[#C9952B] shadow-[0_0_15px_rgba(201,149,43,0.25)]'
                       : 'bg-white/[0.03] border-white/10 hover:border-[#C9952B]/40'
@@ -313,36 +313,36 @@ export default function VedicSquareChart({
                 gridRowStart: 2,
                 gridRowEnd: 4,
               }}
-              className="rounded-2xl sm:rounded-3xl p-3 sm:p-5 flex flex-col justify-center items-center text-center bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-[#C9952B]/30 shadow-inner space-y-1.5 sm:space-y-2 z-10 backdrop-blur-sm"
+              className="min-h-0 min-w-0 overflow-y-auto no-scrollbar rounded-2xl sm:rounded-3xl p-2 sm:p-4 flex flex-col justify-center items-center text-center bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-[#C9952B]/30 shadow-inner space-y-1 sm:space-y-1.5 z-10 backdrop-blur-sm"
             >
-              <div className="w-8 h-8 rounded-full bg-[#C9952B]/20 border border-[#C9952B]/40 flex items-center justify-center text-[#C9952B] font-bold text-sm shadow-sm">
+              <div className="w-6 h-6 sm:w-8 sm:h-8 shrink-0 rounded-full bg-[#C9952B]/20 border border-[#C9952B]/40 flex items-center justify-center text-[#C9952B] font-bold text-xs sm:text-sm shadow-sm">
                 ॐ
               </div>
 
-              <div>
-                <h4 className="font-extrabold text-xs sm:text-base text-foreground tracking-wide">
+              <div className="min-w-0 max-w-full">
+                <h4 className="font-extrabold text-[11px] sm:text-base text-foreground tracking-wide truncate px-1">
                   {devoteeName}
                 </h4>
-                <p className="text-[10px] sm:text-xs text-[#C9952B] font-semibold">
+                <p className="text-[9px] sm:text-xs text-[#C9952B] font-semibold leading-tight">
                   {isD1 ? 'D1 Rashi Chakra' : 'D9 Navamsha Chakra'}
                 </p>
               </div>
 
               {(dob || tob || pob) && (
-                <div className="text-[9px] sm:text-[11px] text-muted-foreground leading-tight space-y-0.5 pt-0.5">
-                  <p>
+                <div className="text-[8.5px] sm:text-[11px] text-muted-foreground leading-tight space-y-0.5 max-w-full">
+                  <p className="truncate">
                     {dob} {tob ? `• ${tob}` : ''}
                   </p>
-                  {pob && <p className="truncate max-w-[180px] sm:max-w-[220px]">{pob}</p>}
+                  {pob && <p className="truncate max-w-[140px] sm:max-w-[210px] mx-auto">{pob}</p>}
                 </div>
               )}
 
-              <div className="pt-1 flex flex-wrap justify-center gap-1 sm:gap-1.5 text-[9px] sm:text-[10px]">
-                <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-foreground">
+              <div className="pt-0.5 flex flex-wrap justify-center gap-1 sm:gap-1.5 text-[8.5px] sm:text-[10px]">
+                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-foreground">
                   Lagna: <strong className="text-[#C9952B]">{RASHIS[lagnaSignIdx]?.name}</strong>
                 </span>
                 {chartData.moonSign && (
-                  <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-foreground">
+                  <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-foreground">
                     Moon: <strong>{chartData.moonSign}</strong>
                   </span>
                 )}
@@ -369,48 +369,50 @@ export default function VedicSquareChart({
               <polygon points="200,10 390,200 200,390 10,200" className="stroke-[#C9952B]" strokeWidth="2" />
             </svg>
 
-            {/* 12 House Overlays for North Indian Chart */}
+            {/* 12 House Overlays for North Indian Chart (Placed at Geometric Centroids) */}
             {[
-              { houseNum: 1, pos: 'top-[16%] left-[50%] -translate-x-1/2 -translate-y-1/2', signIdx: lagnaSignIdx },
-              { houseNum: 2, pos: 'top-[8%] left-[26%] -translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 1) % 12 },
-              { houseNum: 3, pos: 'top-[26%] left-[8%] -translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 2) % 12 },
-              { houseNum: 4, pos: 'top-[50%] left-[18%] -translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 3) % 12 },
-              { houseNum: 5, pos: 'bottom-[26%] left-[8%] -translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 4) % 12 },
-              { houseNum: 6, pos: 'bottom-[8%] left-[26%] -translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 5) % 12 },
-              { houseNum: 7, pos: 'bottom-[16%] left-[50%] -translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 6) % 12 },
-              { houseNum: 8, pos: 'bottom-[8%] right-[26%] translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 7) % 12 },
-              { houseNum: 9, pos: 'bottom-[26%] right-[8%] translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 8) % 12 },
-              { houseNum: 10, pos: 'top-[50%] right-[18%] translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 9) % 12 },
-              { houseNum: 11, pos: 'top-[26%] right-[8%] translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 10) % 12 },
-              { houseNum: 12, pos: 'top-[8%] right-[26%] translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 11) % 12 },
-            ].map(({ houseNum, pos, signIdx }) => {
+              { houseNum: 1, isDiamond: true, pos: 'top-[26.25%] left-[50%] -translate-x-1/2 -translate-y-1/2', signIdx: lagnaSignIdx },
+              { houseNum: 2, isDiamond: false, pos: 'top-[10.5%] left-[26.25%] -translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 1) % 12 },
+              { houseNum: 3, isDiamond: false, pos: 'top-[26.25%] left-[10.5%] -translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 2) % 12 },
+              { houseNum: 4, isDiamond: true, pos: 'top-[50%] left-[26.25%] -translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 3) % 12 },
+              { houseNum: 5, isDiamond: false, pos: 'bottom-[26.25%] left-[10.5%] -translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 4) % 12 },
+              { houseNum: 6, isDiamond: false, pos: 'bottom-[10.5%] left-[26.25%] -translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 5) % 12 },
+              { houseNum: 7, isDiamond: true, pos: 'bottom-[26.25%] left-[50%] -translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 6) % 12 },
+              { houseNum: 8, isDiamond: false, pos: 'bottom-[10.5%] right-[26.25%] translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 7) % 12 },
+              { houseNum: 9, isDiamond: false, pos: 'bottom-[26.25%] right-[10.5%] translate-x-1/2 translate-y-1/2', signIdx: (lagnaSignIdx + 8) % 12 },
+              { houseNum: 10, isDiamond: true, pos: 'top-[50%] right-[26.25%] translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 9) % 12 },
+              { houseNum: 11, isDiamond: false, pos: 'top-[26.25%] right-[10.5%] translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 10) % 12 },
+              { houseNum: 12, isDiamond: false, pos: 'top-[10.5%] right-[26.25%] translate-x-1/2 -translate-y-1/2', signIdx: (lagnaSignIdx + 11) % 12 },
+            ].map(({ houseNum, isDiamond, pos, signIdx }) => {
               const planets = planetsBySign[signIdx]?.filter((p) => !p.isLagna) || [];
               const signNumber = RASHIS[signIdx]?.signNumber || 1;
 
               return (
                 <div
                   key={houseNum}
-                  className={`absolute ${pos} flex flex-col items-center justify-center text-center pointer-events-auto p-1 max-w-[70px] sm:max-w-[90px]`}
+                  className={`absolute ${pos} flex flex-col items-center justify-center text-center pointer-events-auto p-0.5 sm:p-1 ${
+                    isDiamond ? 'max-w-[26%]' : 'max-w-[21%]'
+                  }`}
                 >
                   {/* Sign Number */}
-                  <span className="text-[10px] sm:text-xs font-bold text-[#C9952B] leading-none mb-0.5">
+                  <span className="text-[10px] sm:text-xs font-bold text-[#C9952B] leading-tight">
                     {signNumber}
                   </span>
 
                   {/* House Label */}
-                  <span className="text-[8px] text-muted-foreground/60 leading-none">H{houseNum}</span>
+                  <span className="text-[8px] text-muted-foreground/70 leading-none mb-0.5">H{houseNum}</span>
 
                   {/* Planets */}
-                  <div className="flex flex-wrap justify-center gap-0.5 mt-0.5">
+                  <div className="flex flex-wrap justify-center gap-0.5">
                     {houseNum === 1 && (
-                      <span className="text-[9px] font-extrabold px-1 rounded bg-[#C9952B] text-black">
+                      <span className="text-[8px] sm:text-[9px] font-extrabold px-1 py-0.2 rounded bg-[#C9952B] text-black leading-tight">
                         Asc
                       </span>
                     )}
                     {planets.map((p, idx) => (
                       <span
                         key={idx}
-                        className="text-[9px] sm:text-[10px] font-bold text-gray-100 px-1 py-0.2 rounded bg-white/10"
+                        className="text-[8px] sm:text-[10px] font-bold text-gray-100 px-1 py-0.2 rounded bg-white/10 leading-tight"
                       >
                         {p.name.slice(0, 2)}
                       </span>

@@ -294,7 +294,7 @@ function AstrologerDashboardContent() {
       return;
     }
 
-    const activeId = auth.currentUser?.uid || currentId;
+    const activeId = currentId || auth.currentUser?.uid;
     if (!activeId) return;
 
     const newStatus = !isOnline;
